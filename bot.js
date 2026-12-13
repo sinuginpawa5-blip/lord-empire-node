@@ -5,10 +5,11 @@ const fs = require('fs');
 const path = require('path');
 
 const ADMIN_ID = Number(process.env.ADMIN_ID) || 6218033232;
-
 const TOKEN = process.env.BOT_TOKEN || '9234885623:AAEvLxYbgMQ3ZBTNOkSaXWDMSRFMHbbJdGc';
 const MONGO_URI = process.env.MONGO_URI || 'mongodb+srv://sinuginpawa5_db_user:pawa007@cluster0.ssa8mlc.mongodb.net/lord_empire?retryWrites=true&w=majority';
 http.createServer((q, r) => r.end('OK')).listen(process.env.PORT || 8080);
+
+const NL = String.fromCharCode(10);
 
 const Realm = mongoose.model('Realm', new mongoose.Schema({
   _id: Number,
@@ -47,7 +48,6 @@ const Realm = mongoose.model('Realm', new mongoose.Schema({
   activeAt: { type: Number, default: Date.now }
 }, { minimize: false }));
 
-// --- МИР: [название, бонусный ресурс, дом, владения] ---
 const REGIONS = [
   ['Студёный край', 'wood', 'Инеевы', 'Последний Рубеж,Сосновый Дол,Серые Холмы,Белый Берег'],
   ['Соляные острова', 'food', 'Солеваровы', 'Соляной Берег,Каменный Остров,Воронья Скала,Морской Предел'],
@@ -73,8 +73,6 @@ const VILLAGES = ['Ольховка', 'Каменка', 'Дубрава', 'Кл�
 
 const bot = new TelegramBot(TOKEN, { polling: false });
 const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-// Поддержка стилей кнопок Telegram Bot API 9.4: 'primary' (синий), 'success' (зелёный), 'danger' (красный)
 const btn = (text, callback_data, style) => (style ? { text, callback_data, style } : { text, callback_data });
 const back = [btn('🔙 В замок', 'home')];
 const cap = (r) => r.store * 2000;
@@ -108,7 +106,7 @@ const price = (c) => Object.entries(c).map(([k, v]) => `${v}${RES[k]}`).join(' '
 async function show(id, msgId, text, keys = [], image) {
   const opts = { parse_mode: 'HTML', reply_markup: { inline_keyboard: keys } };
   const spare = { land: 'village', market: 'village', near: 'gate', work: 'castle' };
-  const found = image && fs.existsSync(path.join(__dirname, `${image}.png`)) ? image : spare[image] || image;
+  const found = image && fs.existsSync(path.join(__dirname, `${image}.png`)) ? image : spare || image;
   const file = found && path.join(__dirname, `${found}.png`);
 
   try {
@@ -123,7 +121,6 @@ async function show(id, msgId, text, keys = [], image) {
   if (msgId) await bot.deleteMessage(id, msgId).catch(() => {});
 }
 
-// --- ХОЗЯЙСТВО ---
 function income(r, time = Date.now()) {
   const g = { wood: 5, stone: 5, food: 5, gold: 5 };
   for (const k in g) g[k] *= r.castle;
@@ -193,14 +190,9 @@ async function update(r) {
   }
   r.activeAt = Date.now();
   await r.save();
-  return news.length ? `<b>📜 Пока вас не было</b>
-${news.join('
-')}
-
-` : '';
+  return news.length ? `<b>📜 Пока вас не было</b>${NL}${news.join(NL)}${NL}${NL}` : '';
 }
 
-// --- ЧТО МОЖНО СТРОИТЬ ---
 function plan(r, type, i) {
   if (type === 'castle') {
     if (r.castle >= 5) return null;
@@ -263,10 +255,7 @@ function plan(r, type, i) {
     };
   }
   return null;
-}
-
-// --- СОБЫТИЯ И ПОРУЧЕНИЯ ---
-const EVENTS = [
+}const EVENTS = [
   ['У ворот беженцы. Просят приюта.', ['Принять', { pop: 60, food: -200 }, 'Рук стало больше.'], ['Прогнать', { pop: -20 }, 'Часть крестьян ушла, не одобрив этого.']],
   ['Купец предлагает камень по дешёвке.', ['Купить за 150💰', { gold: -150, stone: 300 }, 'Камень на складе.'], ['Отказаться', {}, 'Купец уехал.']],
   ['Сюзерен просит зерно для своих людей.', ['Отдать', { food: -300, gold: 350 }, 'Сюзерен щедро отблагодарил.'], ['Отказать', { gold: -100 }, 'Пришлось платить пошлину.']],
@@ -302,16 +291,13 @@ const tell = (id, text, keys) => bot.sendMessage(id, text, {
   ...(keys ? { reply_markup: { inline_keyboard: keys } } : {})
 }).catch(() => {});
 
-// --- ЗЕМЛИ, МИР И ПОДДЕРЖКА ---
 async function extra(r, msgId, cmd, a, b) {
   const id = r._id, me = `${r.crest} Дом ${esc(r.house)}`;
 
   if (cmd === 'support') {
     r.supportMode = true;
     await r.save();
-    return show(id, msgId, '🆘 <b>Техническая поддержка</b>
-
-Напишите ваш вопрос, сообщение об ошибке или предложение одним сообщением. Администратор ответит вам прямо здесь.', [back]);
+    return show(id, msgId, `🆘 <b>Техническая поддержка</b>${NL}${NL}Напишите ваш вопрос, сообщение об ошибке или предложение одним сообщением. Администратор ответит вам прямо здесь.`, [back]);
   }
 
   if (cmd === 'land') {
@@ -323,12 +309,8 @@ async function extra(r, msgId, cmd, a, b) {
       r.land = { ...r.land, [a]: (r.land?.[a] || 0) + 1 };
       await r.save();
     }
-    return show(id, msgId, `🌾 <b>Земли</b> ${landCount(r)}/${r.castle * 2}
-
-${Object.entries(LAND).map(([k, n]) => `${n}: ${r.land?.[k] || 0} (+15${RES[k]}/мин каждый)`).join('
-')}
-
-Новый участок: ${200 * (landCount(r) + 1)}💰, 20 людей`,
+    const listText = Object.entries(LAND).map(([k, n]) => `${n}: ${r.land?.[k] || 0} (+15${RES[k]}/мин каждый)`).join(NL);
+    return show(id, msgId, `🌾 <b>Земли</b> ${landCount(r)}/${r.castle * 2}${NL}${NL}${listText}${NL}${NL}Новый участок: ${200 * (landCount(r) + 1)}💰, 20 людей`,
       [Object.entries(LAND).map(([k, n]) => btn(`➕ ${n}`, `land:${k}`, 'success')), back], 'land');
   }
 
@@ -373,9 +355,7 @@ ${Object.entries(LAND).map(([k, n]) => `${n}: ${r.land?.[k] || 0} (+15${RES[k]}/
 
   if (cmd === 'market') {
     const lots = await Lot.find().sort({ _id: -1 }).limit(8);
-    return show(id, msgId, `🛒 <b>Рынок</b>
-${lots.length ? 'Нажмите, чтобы купить. Свой лот снимается.' : 'Пока пусто.'}
-У вас ${r.gold}💰`,
+    return show(id, msgId, `🛒 <b>Рынок</b>${NL}${lots.length ? 'Нажмите, чтобы купить. Свой лот снимается.' : 'Пока пусто.'}${NL}У вас ${r.gold}💰`,
       [
         ...lots.map((l) => [
           btn(
@@ -434,9 +414,7 @@ ${lots.length ? 'Нажмите, чтобы купить. Свой лот сни
       tell(o._id, win ? `⚔️ ${me} разграбил часть ваших запасов!` : `🛡️ Вы отбили набег. Нападал ${me}`);
       return win ? `Победа! Добыча: ${price(loot)}` : 'Поражение';
     }
-    return show(id, msgId, `${o.crest} <b>Дом ${esc(o.house)}</b>
-<i>«${esc(o.motto)}»</i>
-${CASTLES[o.castle - 1]} «${o.holding}»`,
+    return show(id, msgId, `${o.crest} <b>Дом ${esc(o.house)}</b>${NL}<i>«${esc(o.motto)}»</i>${NL}${CASTLES[o.castle - 1]} «${o.holding}»`,
       [
         [btn('✉️ Письмо', `write:${o._id}`, 'primary'), btn('⚔️ Поход', `war:${o._id}`, 'danger')],
         ['food', 'wood', 'gold'].map((k) => btn(`🎁 100${RES[k]}`, `gift:${o._id}:${k}`, 'success')),
@@ -460,9 +438,7 @@ ${CASTLES[o.castle - 1]} «${o.holding}»`,
       }
     }
     works.set(r.region, w.level);
-    return show(id, msgId, `🌉 <b>Общая стройка края</b>
-Уровень ${w.level}: всем лордам +${w.level * 15}💰/мин
-Собрано ${w.wood} из ${1000 * (w.level + 1)} дерева и камня`,
+    return show(id, msgId, `🌉 <b>Общая стройка края</b>${NL}Уровень ${w.level}: всем лордам +${w.level * 15}💰/мин${NL}Собрано ${w.wood} из ${1000 * (w.level + 1)} дерева и камня`,
       [[btn('Внести 100🪵 100🪨', 'work:give', 'success')], back], 'work');
   }
 }
@@ -473,7 +449,6 @@ function change(r, effects) {
   }
 }
 
-// --- ЭКРАНЫ ---
 function home(r, msgId, news = '') {
   const [region, , lord] = REGIONS[r.region];
   const g = income(r);
@@ -490,97 +465,7 @@ function home(r, msgId, news = '') {
   }
   if (r.event >= 0 && r.event !== null && r.event !== undefined) {
     keys.unshift([btn('❗ Вас ждут у ворот', 'event', 'success')]);
-  }
-  const task = quest ? `
-
-📜 Управляющий: ${quest[0]} (награда 300💰)` : '';
-  const job = r.job ? `
-
-🔨 ${r.job.title}: ещё ${Math.max(1, Math.ceil((r.job.end - Date.now()) / 1000))} сек` : '';
-  return show(r._id, msgId,
-    `${news}${r.crest} <b>Дом ${esc(r.house)}</b>
-<i>«${esc(r.motto)}»</i>
-
-🏰 ${CASTLES[r.castle - 1]} «${r.holding}»
-${SEASONS[season()]}
-🗺️ ${region}, сюзерен: ${lord}
-👥 ${r.pop} (свободны ${freePeople(r)})
-
-${stock.join('
-')}
-Склад: до ${cap(r)}
-⚔️ Воинов: ${r.army || 0}${job}${task}`,
-    keys, 'castle');
-}
-
-function buildScreen(r, msgId) {
-  const list = ['castle', 'houses', 'store', 'mill', 'fair'].map((t) => [t, plan(r, t)]).filter(([, p]) => p);
-  return show(r._id, msgId,
-    `🏰 <b>Стройка</b> (по одной за раз)
-
-${list.map(([, p]) => `${p.title}: ${price(p.cost)}, ${p.min * 20} сек`).join('
-')}`,
-    [...list.map(([t, p]) => [btn(p.title, `b:${t}`, 'success')]), back], 'castle');
-}
-
-function villageScreen(r, msgId) {
-  const lines = r.villages.map((v, i) => {
-    const p = plan(r, 'village', i);
-    return `<b>${v.name}</b>: ${SPECS[v.spec][0]}, уровень ${v.level}
-Улучшить: ${price(p.cost)}, ${p.min * 20} сек`;
-  });
-  const keys = r.villages.map((v, i) => [btn(`⬆️ ${v.name}`, `b:village:${i}`, 'success'), btn('🔁 Занятие', `spec:${i}`)]);
-  if (r.villages.length < 3) keys.push([btn('➕ Новая деревня', 'b:new', 'success')]);
-  return show(r._id, msgId, `🏘️ <b>Деревни</b>
-
-${lines.join('
-
-')}`, [...keys, back], 'village');
-}
-
-// --- СОЗДАНИЕ ДОМА ---
-function ask(r, msgId) {
-  if (r.step === 'name') return show(r._id, null, '👑 Как называется ваш дом? Напишите одно название.');
-  if (r.step === 'motto') return show(r._id, null, 'Теперь напишите девиз дома.');
-  if (r.step === 'crest') {
-    return show(r._id, null, 'Выберите герб:',
-      [CRESTS.slice(0, 4), CRESTS.slice(4)].map((row) => row.map((c) => btn(c, `crest:${c}`))));
-  }
-  return show(r._id, msgId, 'Выберите край. Значком отмечено, чем он богат.',
-    REGIONS.map((x, i) => [btn(`${x[0]} ${RES[x[1]]}`, `region:${i}`, 'primary')]));
-}
-
-async function settle(r, i) {
-  const taken = new Set(await Realm.distinct('place', { region: String(i) }));
-  const names = REGIONS[i][3].split(',');
-  let n = 0;
-  while (taken.has(`${i}-${n}`)) n++;
-  const holdingName = names[n] || `Удел №${n + 1}`;
-
-  Object.assign(r, {
-    step: 'done',
-    region: String(i),
-    shield: Date.now() + 3600000,
-    place: `${i}-${n}`,
-    holding: holdingName,
-    wood: 600,
-    stone: 500,
-    food: 800,
-    gold: 1000,
-    pop: 500,
-    castle: 1,
-    houses: 0,
-    store: 1,
-    last: Date.now(),
-    activeAt: Date.now(),
-    villages: [{ name: VILLAGES[0], spec: 'food', level: 1 }, { name: VILLAGES[1], spec: 'wood', level: 1 }]
-  });
-  await r.save();
-  return true;
-}
-
-// --- АДМИН-ПАНЕЛЬ И УПРАВЛЕНИЕ ИГРОКАМИ ---
-async function adminMenu(chatId, msgId = null) {
+   }async function adminMenu(chatId, msgId = null) {
   const now = Date.now();
   const total = await Realm.countDocuments();
   const activePlayers = await Realm.countDocuments({ step: 'done' });
@@ -589,42 +474,29 @@ async function adminMenu(chatId, msgId = null) {
   const dayCount = await Realm.countDocuments({ activeAt: { $gte: now - 24 * 3600000 } });
 
   const onlineNames = onlineList.length
-    ? onlineList.map((p) => `• ${p.crest || '👤'} ${esc(p.house || 'Без дома')} — <code>${p._id}</code>`).join('
-')
+    ? onlineList.map((p) => `• ${p.crest || '👤'} ${esc(p.house || 'Без дома')} — <code>${p._id}</code>`).join(NL)
     : 'Никого нет';
 
-  const text =
-    `👑 <b>Админ-панель Lord Empire</b>
-
-` +
-    `👥 Всего запустили бота: <b>${total}</b>
-` +
-    `🏰 Создали дом: <b>${activePlayers}</b>
-` +
-    `🟢 Онлайн (за 5 мин): <b>${onlineList.length}</b>
-` +
-    `📅 Активны за 24 часа: <b>${dayCount}</b>
-` +
-    `🚫 В бане: <b>${bannedCount}</b>
-
-` +
-    `<b>Сейчас в сети:</b>
-${onlineNames}
-
-` +
-    `<b>Команды администратора:</b>
-` +
-    `• <code>/player ID</code> — управление игроком
-` +
-    `• <code>/give ID gold 1000</code> — выдать ресурс (<code>gold, wood, stone, food, army, pop</code>)
-` +
-    `• <code>/giveall gold 500</code> — выдать всем игрокам
-` +
-    `• <code>/ban ID</code> / <code>/unban ID</code> — бан / разбан
-` +
-    `• <code>/reset ID</code> — сбросить прогресс игрока
-` +
-    `• <code>/send Текст</code> — рассылка всем игрокам`;
+  const text = [
+    '👑 <b>Админ-панель Lord Empire</b>',
+    '',
+    `👥 Всего запустили бота: <b>${total}</b>`,
+    `🏰 Создали дом: <b>${activePlayers}</b>`,
+    `🟢 Онлайн (за 5 мин): <b>${onlineList.length}</b>`,
+    `📅 Активны за 24 часа: <b>${dayCount}</b>`,
+    `🚫 В бане: <b>${bannedCount}</b>`,
+    '',
+    '<b>Сейчас в сети:</b>',
+    onlineNames,
+    '',
+    '<b>Команды администратора:</b>',
+    '• <code>/player ID</code> — управление игроком',
+    '• <code>/give ID gold 1000</code> — выдать ресурс (gold, wood, stone, food, army, pop)',
+    '• <code>/giveall gold 500</code> — выдать всем игрокам',
+    '• <code>/ban ID</code> / <code>/unban ID</code> — бан / разбан',
+    '• <code>/reset ID</code> — сбросить прогресс игрока',
+    '• <code>/send Текст</code> — рассылка всем игрокам'
+  ].join(NL);
 
   const keys = [
     [btn('🏆 Топ-10 домов', 'adm:top', 'primary'), btn('🔄 Обновить', 'adm:menu')],
@@ -637,15 +509,10 @@ ${onlineNames}
 async function adminTop(chatId, msgId) {
   const top = await Realm.find({ step: 'done' }).sort({ castle: -1, gold: -1 }).limit(10);
   const list = top.length
-    ? top.map((p, idx) => `${idx + 1}. ${p.crest} <b>${esc(p.house)}</b> (${CASTLES[p.castle - 1]}, 💰${p.gold}, ⚔️${p.army || 0}) — <code>${p._id}</code>`).join('
-')
+    ? top.map((p, idx) => `${idx + 1}. ${p.crest} <b>${esc(p.house)}</b> (${CASTLES[p.castle - 1]}, 💰${p.gold}, ⚔️${p.army || 0}) — <code>${p._id}</code>`).join(NL)
     : 'Игроков пока нет';
 
-  return show(chatId, msgId, `🏆 <b>Топ-10 домов по развитию</b>
-
-${list}
-
-<i>Нажмите /player ID для управления игроком.</i>`, [
+  return show(chatId, msgId, `🏆 <b>Топ-10 домов по развитию</b>${NL}${NL}${list}${NL}${NL}<i>Нажмите /player ID для управления игроком.</i>`, [
     [btn('🔙 В админку', 'adm:menu')],
     back
   ]);
@@ -657,23 +524,17 @@ async function adminPlayerCard(chatId, targetId, msgId = null) {
 
   const status = p.banned ? '🚫 ЗАБАНЕН' : '✅ Активен';
   const regionName = p.region !== undefined && REGIONS[p.region] ? REGIONS[p.region][0] : 'Не выбран';
-  const text =
-    `🔎 <b>Карточка игрока</b>
-
-` +
-    `ID: <code>${p._id}</code>
-` +
-    `Статус: <b>${status}</b>
-` +
-    `Дом: ${p.crest || '👤'} <b>${esc(p.house || 'Не создан')}</b>
-` +
-    `Край: ${regionName} (${esc(p.holding || '-')})
-` +
-    `Замок: ${CASTLES[(p.castle || 1) - 1]} (ур. ${p.castle || 1})
-` +
-    `Ресурсы: 💰${p.gold || 0} | 🪵${p.wood || 0} | 🪨${p.stone || 0} | 🌾${p.food || 0}
-` +
-    `Население: 👥${p.pop || 0} | Воины: ⚔️${p.army || 0}`;
+  const text = [
+    '🔎 <b>Карточка игрока</b>',
+    '',
+    `ID: <code>${p._id}</code>`,
+    `Статус: <b>${status}</b>`,
+    `Дом: ${p.crest || '👤'} <b>${esc(p.house || 'Не создан')}</b>`,
+    `Край: ${regionName} (${esc(p.holding || '-')})`,
+    `Замок: ${CASTLES[(p.castle || 1) - 1]} (ур. ${p.castle || 1})`,
+    `Ресурсы: 💰${p.gold || 0} | 🪵${p.wood || 0} | 🪨${p.stone || 0} | 🌾${p.food || 0}`,
+    `Население: 👥${p.pop || 0} | Воины: ⚔️${p.army || 0}`
+  ].join(NL);
 
   const keys = [
     [btn('➕ 1000💰', `adm:give:${p._id}:gold:1000`, 'success'), btn('➕ 1000🪵🪨🌾', `adm:pack:${p._id}`, 'success')],
@@ -699,9 +560,7 @@ async function broadcast(chatId, messageText) {
 
   for (const p of players) {
     try {
-      await bot.sendMessage(p._id, `📢 <b>Весть от короны</b>
-
-${messageText}`, {
+      await bot.sendMessage(p._id, `📢 <b>Весть от короны</b>${NL}${NL}${messageText}`, {
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [back] }
       });
@@ -712,9 +571,7 @@ ${messageText}`, {
     await new Promise((res) => setTimeout(res, 40));
   }
 
-  return bot.sendMessage(chatId, `✅ <b>Рассылка завершена!</b>
-Доставлено: <b>${sent}</b>
-Не доставлено: <b>${failed}</b>`, { parse_mode: 'HTML' });
+  return bot.sendMessage(chatId, `✅ <b>Рассылка завершена!</b>${NL}Доставлено: <b>${sent}</b>${NL}Не доставлено: <b>${failed}</b>`, { parse_mode: 'HTML' });
 }
 
 async function onButton(id, msgId, data) {
@@ -733,7 +590,6 @@ async function onButton(id, msgId, data) {
 
   const [cmd, a, b, c] = data.split(':');
 
-  // --- КНОПКИ АДМИН-ПАНЕЛИ ---
   if (cmd === 'adm') {
     if (id !== ADMIN_ID) return 'Нет доступа';
     if (a === 'menu') return adminMenu(id, msgId);
@@ -852,9 +708,7 @@ async function onButton(id, msgId, data) {
       note = win ? `Разбойники разбиты! +250💰 +150🪵 +150🪨. Потери: ${lost}` : `Поражение. Потери: ${lost}`;
     }
     await r.save();
-    await show(id, msgId, `⚔️ <b>Дружина</b>: ${r.army || 0} воинов
-
-Набор 10 воинов: 150💰 100🌾. Воины едят, но ходят на разбойников за добычей. Чем их больше, тем вернее победа.`,
+    await show(id, msgId, `⚔️ <b>Дружина</b>: ${r.army || 0} воинов${NL}${NL}Набор 10 воинов: 150💰 100🌾. Воины едят, но ходят на разбойников за добычей. Чем их больше, тем вернее победа.`,
       [[btn('➕ Набрать 10', 'hire', 'success'), btn('🗡️ На разбойников', 'raid', 'danger')], back], 'battle');
     return note;
   }
@@ -866,228 +720,3 @@ async function onButton(id, msgId, data) {
       [...Object.entries(SPECS).map(([k, s]) => [btn(s[0], `set:${a}:${k}`, 'primary')]), back]);
   }
   if (cmd === 'set' && r.villages[a] && SPECS[b]) {
-    if (r.villages[a].spec === b) return 'Она этим уже занята';
-    if (r.gold < 300) return 'Не хватает золота';
-    r.gold -= 300;
-    r.villages[a].spec = b;
-    await r.save();
-    return villageScreen(r, msgId);
-  }
-  if (cmd === 'b') {
-    if (r.job) return 'Строители заняты, дождитесь конца стройки';
-    const p = plan(r, a, Number(b));
-    if (!p) return 'Это пока нельзя построить';
-    if (p.block) return p.block;
-    if (Object.entries(p.cost).some(([k, v]) => r[k] < v)) return `Нужно ${price(p.cost)}`;
-    for (const [k, v] of Object.entries(p.cost)) r[k] -= v;
-    r.job = { type: a, i: Number(b), spec: 'food', title: p.title, end: Date.now() + p.min * 20000 };
-    await r.save();
-    return home(r, msgId);
-  }
-  return home(r, msgId, news);
-}
-
-async function onMessage(m) {
-  const id = m.chat.id;
-  const text = m.text;
-
-  // --- КОМАНДЫ АДМИНИСТРАТОРА ---
-  if (id === ADMIN_ID) {
-    if (m.reply_to_message) {
-      const src = m.reply_to_message.text || '';
-      const match = src.match(/ID:\s*(\d+)/);
-      if (match) {
-        const targetId = Number(match[1]);
-        await tell(targetId, `💬 <b>Ответ от поддержки:</b>
-${esc(text)}`, [back]);
-        return bot.sendMessage(id, '✅ Ответ отправлен игроку.');
-      }
-    }
-
-    if (text === '/admin' || text === '/stats') {
-      return adminMenu(id);
-    }
-
-    if (text.startsWith('/player')) {
-      const targetId = text.split(/\s+/)[1];
-      if (!targetId) return bot.sendMessage(id, 'Укажите ID игрока, например: <code>/player 123456789</code>', { parse_mode: 'HTML' });
-      return adminPlayerCard(id, targetId);
-    }
-
-    if (text.startsWith('/giveall')) {
-      const [, resKey, rawAmt] = text.split(/\s+/);
-      const amount = Number(rawAmt);
-      const allowed = ['gold', 'wood', 'stone', 'food', 'army', 'pop'];
-      if (!allowed.includes(resKey) || isNaN(amount) || amount === 0) {
-        return bot.sendMessage(id, 'Формат: <code>/giveall gold 500</code>
-Доступно: <code>gold, wood, stone, food, army, pop</code>', { parse_mode: 'HTML' });
-      }
-      await Realm.updateMany({ step: 'done' }, { $inc: { [resKey]: amount } });
-      return bot.sendMessage(id, `✅ Всем активным игрокам начислено: <b>${amount > 0 ? '+' : ''}${amount} ${RES[resKey] || resKey}</b>`, { parse_mode: 'HTML' });
-    }
-
-    if (text.startsWith('/give')) {
-      const [, targetId, resKey, rawAmt] = text.split(/\s+/);
-      const amount = Number(rawAmt);
-      const allowed = ['gold', 'wood', 'stone', 'food', 'army', 'pop'];
-      if (!targetId || !allowed.includes(resKey) || isNaN(amount)) {
-        return bot.sendMessage(id, 'Формат: <code>/give 123456789 gold 1000</code>
-Доступно: <code>gold, wood, stone, food, army, pop</code>', { parse_mode: 'HTML' });
-      }
-      const target = await Realm.findById(Number(targetId));
-      if (!target) return bot.sendMessage(id, '❌ Игрок не найден.');
-      target[resKey] = Math.max(0, (target[resKey] || 0) + amount);
-      await target.save();
-      if (amount > 0) {
-        await tell(target._id, `🎁 <b>Подарок от короны:</b> +${amount} ${RES[resKey] || resKey}`, [back]);
-      }
-      return bot.sendMessage(id, `✅ Игроку <code>${targetId}</code> изменено <b>${resKey}</b> на <b>${amount > 0 ? '+' : ''}${amount}</b>.`, { parse_mode: 'HTML' });
-    }
-
-    if (text.startsWith('/ban') || text.startsWith('/unban')) {
-      const isBan = text.startsWith('/ban');
-      const targetId = text.split(/\s+/)[1];
-      const target = await Realm.findById(Number(targetId));
-      if (!target) return bot.sendMessage(id, '❌ Игрок не найден.');
-      target.banned = isBan;
-      await target.save();
-      return bot.sendMessage(id, isBan ? `🚫 Игрок <code>${targetId}</code> забанен.` : `✅ Игрок <code>${targetId}</code> разбанен.`, { parse_mode: 'HTML' });
-    }
-
-    if (text.startsWith('/reset')) {
-      const targetId = text.split(/\s+/)[1];
-      const deleted = await Realm.findByIdAndDelete(Number(targetId));
-      if (!deleted) return bot.sendMessage(id, '❌ Игрок не найден.');
-      return bot.sendMessage(id, `🗑️ Прогресс игрока <code>${targetId}</code> удалён.`, { parse_mode: 'HTML' });
-    }
-
-    if (text.startsWith('/send')) {
-      const msg = text.replace(/^\/send\s*/, '').trim();
-      if (!msg) return bot.sendMessage(id, 'Укажите текст после команды, например:
-<code>/send Всем привет! Обновление в игре.</code>', { parse_mode: 'HTML' });
-      return broadcast(id, msg);
-    }
-  }
-
-  let r = await Realm.findById(id);
-  if (r && r.banned && id !== ADMIN_ID) {
-    return bot.sendMessage(id, '🚫 Ваш доступ к игре ограничен администратором.');
-  }
-
-  if (r) {
-    r.activeAt = Date.now();
-    await r.save();
-  }
-
-  if (text.startsWith('/start')) {
-    if (!r) r = await Realm.create({ _id: id, step: 'name', activeAt: Date.now() });
-    if (r.step !== 'done') return ask(r);
-    return home(r, null, await update(r));
-  }
-
-  // Отправка сообщения в техподдержку
-  if (r?.supportMode) {
-    r.supportMode = false;
-    await r.save();
-    if (ADMIN_ID) {
-      const fromName = r.house ? `${r.crest} Дом ${esc(r.house)}` : esc(m.from.first_name || 'Игрок');
-      await tell(
-        ADMIN_ID,
-        `🆘 <b>Обращение в поддержку</b>
-От: ${fromName}
-ID: <code>${id}</code>
-
-${esc(text.slice(0, 1000))}
-
-<i>Ответьте (Reply) на это сообщение, чтобы написать игроку.</i>`,
-        [[btn('🔎 Открыть карточку игрока', `adm:player:${id}`, 'primary')]]
-      );
-    }
-    return bot.sendMessage(id, '✅ Ваше сообщение отправлено в поддержку! Ожидайте ответа.', {
-      reply_markup: { inline_keyboard: [back] }
-    });
-  }
-
-  // Отправка письма соседу
-  if (r?.letterTo) {
-    const to = r.letterTo;
-    r.letterTo = null;
-    await r.save();
-    await tell(to, `✉️ <b>Письмо от дома ${esc(r.house)}</b>
-${esc(text.slice(0, 500))}`);
-    return bot.sendMessage(id, 'Гонец отправлен.', { reply_markup: { inline_keyboard: [back] } });
-  }
-
-  if (!r || (r.step !== 'name' && r.step !== 'motto')) return;
-  const value = text.trim();
-  const max = r.step === 'name' ? 24 : 60;
-  if (value.length < 2 || value.length > max || value.startsWith('/')) {
-    return bot.sendMessage(id, `От 2 до ${max} символов.`);
-  }
-  if (r.step === 'name') {
-    r.house = value;
-    r.step = 'motto';
-  } else {
-    r.motto = value;
-    r.step = 'crest';
-  }
-  await r.save();
-  return ask(r);
-}
-
-// --- ФОНОВАЯ ПРОВЕРКА ЗАВЕРШЁННЫХ СТРОЕК ---
-setInterval(async () => {
-  try {
-    const due = await Realm.find({ 'job.end': { $lte: Date.now() } }, { _id: 1 });
-    for (const item of due) {
-      inQueue(item._id, async () => {
-        const r = await Realm.findById(item._id);
-        if (!r || !r.job || r.job.end > Date.now()) return;
-        const title = r.job.title;
-        produce(r, r.job.end);
-        finish(r);
-        produce(r, Date.now());
-        await r.save();
-        await tell(r._id, `✅ <b>Достроено:</b> ${title}`, [back]);
-      }).catch(() => {});
-    }
-  } catch (e) {
-    console.log('Ошибка фоновой проверки:', e.message);
-  }
-}, 10000);
-
-const queues = new Map();
-function inQueue(id, task) {
-  const run = (queues.get(id) || Promise.resolve()).then(task);
-  queues.set(id, run.catch(() => {}));
-  return run;
-}
-
-bot.on('message', (m) => {
-  if (!m.text || m.chat.type !== 'private') return;
-  inQueue(m.chat.id, () => onMessage(m)).catch((e) => console.log('Ошибка текста:', e.message));
-});
-
-bot.on('callback_query', async (q) => {
-  let note;
-  try {
-    note = await inQueue(q.message.chat.id, () => onButton(q.message.chat.id, q.message.message_id, q.data));
-  } catch (e) {
-    console.log('Ошибка кнопки:', e.message);
-    note = 'Ошибка, попробуйте ещё раз';
-  }
-  bot.answerCallbackQuery(q.id, typeof note === 'string' ? { text: note, show_alert: true } : {}).catch(() => {});
-});
-
-bot.on('polling_error', (e) => console.log('Ошибка Telegram:', e.message));
-
-mongoose.connect(MONGO_URI)
-  .then(async () => {
-    for (const w of await Work.find()) works.set(w._id, w.level);
-    await bot.startPolling();
-    console.log('🔥 Бот запущен!');
-  })
-  .catch((e) => {
-    console.error('❌ Не удалось запустить:', e.message);
-    process.exit(1);
-  });
