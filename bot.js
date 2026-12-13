@@ -131,7 +131,7 @@ async function update(r) {
   return news.length ? `<b>📜 Пока вас не было</b>\n${news.join('\n')}\n\n` : '';
 }
 
-// --- ЧТО МОЖНО СТРОИТЬ ---
+// --- ЧТО МОНО СТРОИТЬ ---
 function plan(r, type, i) {
   if (type === 'castle') {
     if (r.castle >= 5) return null;
@@ -185,7 +185,10 @@ const later = (id, fn) => inQueue(id, async () => {
   const o = await Realm.findById(id);
   if (o) { fn(o); await o.save(); }
 }).catch((e) => console.log('Ошибка:', e.message));
-const tell = (id, text) => bot.sendMessage(id, text, { parse_mode: 'HTML' }).catch(() => {});
+const tell = (id, text, keys) => bot.sendMessage(id, text, {
+  parse_mode: 'HTML',
+  ...(keys ? { reply_markup: { inline_keyboard: keys } } : {})
+}).catch(() => {});
 
 // --- ЗЕМЛИ И ОНЛАЙН ---
 async function extra(r, msgId, cmd, a, b) {
@@ -232,7 +235,10 @@ async function extra(r, msgId, cmd, a, b) {
       [...lots.map((l) => [btn(`${l.seller === id ? '↩️ Снять' : '🛍️'} ${l.amount}${RES[l.res]} за ${l.price}💰`, `buy:${l._id}`)]), [btn('📤 Продать', 'sell')], back], 'market');
   }
   if (cmd === 'near') {
-    const list = await Realm.find({ step: 'done', region: r.region, _id: { $ne: id } }).limit(8);
+    const list = await Realm.aggregate([
+      { $match: { step: 'done', region: r.region, _id: { $ne: id } } },
+      { $sample: { size: 8 } }
+    ]);
     return show(id, msgId, list.length ? '✉️ <b>Лорды вашего края</b>' : 'В вашем крае пока нет соседей. Позовите друга!',
       [...list.map((o) => [btn(`${o.crest} ${o.house}`, `lord:${o._id}`)]), back], 'near');
   }
@@ -285,8 +291,6 @@ async function extra(r, msgId, cmd, a, b) {
   }
 }
 
-
-
 function change(r, effects) {
   for (const [k, v] of Object.entries(effects)) r[k] = Math.max(0, r[k] + v);
 }
@@ -323,7 +327,7 @@ function villageScreen(r, msgId) {
   return show(r._id, msgId, `🏘️ <b>Деревни</b>\n\n${lines.join('\n\n')}`, [...keys, back], 'village');
 }
 
-// --- СОЗДАНИЕ ДОМА ---
+// --- СОЗДАНИЕ ДОМА (без жёсткого лимита на 36 игроков) ---
 function ask(r, msgId) {
   if (r.step === 'name') return show(r._id, null, '👑 Как называется ваш дом? Напишите одно название.');
   if (r.step === 'motto') return show(r._id, null, 'Теперь напишите девиз дома.');
@@ -334,12 +338,14 @@ function ask(r, msgId) {
 }
 
 async function settle(r, i) {
-  const taken = new Set(await Realm.distinct('place'));
+  const taken = new Set(await Realm.distinct('place', { region: String(i) }));
   const names = REGIONS[i][3].split(',');
-  const n = names.findIndex((_, k) => !taken.has(`${i}-${k}`));
-  if (n < 0) return false;
+  let n = 0;
+  while (taken.has(`${i}-${n}`)) n++;
+  const holdingName = names[n] || `Удел №${n + 1}`;
+
   Object.assign(r, {
-    step: 'done', region: String(i), shield: Date.now() + 3600000, place: `${i}-${n}`, holding: names[n],
+    step: 'done', region: String(i), shield: Date.now() + 3600000, place: `${i}-${n}`, holding: holdingName,
     wood: 600, stone: 500, food: 800, gold: 1000, pop: 500, castle: 1, houses: 0, store: 1, last: Date.now(),
     villages: [{ name: VILLAGES[0], spec: 'food', level: 1 }, { name: VILLAGES[1], spec: 'wood', level: 1 }]
   });
@@ -358,7 +364,12 @@ async function onButton(id, msgId, data) {
       return ask(r, msgId);
     }
     if (cmd === 'region' && r.step === 'region' && REGIONS[a]) {
-      if (!await settle(r, Number(a))) return 'Здесь всё занято, выберите другой край';
+      try {
+        await settle(r, Number(a));
+      } catch (e) {
+        if (e.code === 11000) return 'Попробуйте нажать ещё раз';
+        throw e;
+      }
       return home(r, msgId);
     }
     return ask(r);
@@ -449,6 +460,27 @@ async function onText(id, text) {
   await r.save();
   return ask(r);
 }
+
+// --- ФОНОВАЯ ПРОВЕРКА ЗАВЕРШЁННЫХ СТРОЕК ---
+setInterval(async () => {
+  try {
+    const due = await Realm.find({ 'job.end': { $lte: Date.now() } }, { _id: 1 });
+    for (const item of due) {
+      inQueue(item._id, async () => {
+        const r = await Realm.findById(item._id);
+        if (!r || !r.job || r.job.end > Date.now()) return;
+        const title = r.job.title;
+        produce(r, r.job.end);
+        finish(r);
+        produce(r, Date.now());
+        await r.save();
+        await tell(r._id, `✅ <b>Достроено:</b> ${title}`, [[btn('🏰 В замок', 'home')]]);
+      }).catch(() => {});
+    }
+  } catch (e) {
+    console.log('Ошибка фоновой проверки:', e.message);
+  }
+}, 10000);
 
 // Действия одного игрока выполняются по очереди, чтобы двойное нажатие не списало дважды
 const queues = new Map();
