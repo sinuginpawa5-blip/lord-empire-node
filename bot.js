@@ -15,7 +15,8 @@ const Realm = mongoose.model('Realm', new mongoose.Schema({
   wood: Number, stone: Number, food: Number, gold: Number,
   pop: Number, castle: Number, houses: Number, store: Number,
   villages: [{ _id: false, name: String, spec: String, level: Number }],
-  army: Number, mill: Number, fair: Number, quest: Number, event: Number, eventAt: Number, raidAt: Number,
+  army: Number, mill: Number, land: { type: mongoose.Schema.Types.Mixed }, given: Number,
+  letterTo: Number, warAt: Number, shield: Number, fair: Number, quest: Number, event: Number, eventAt: Number, raidAt: Number,
   job: { type: mongoose.Schema.Types.Mixed, default: null }, last: Number
 }, { minimize: false }));
 
@@ -42,38 +43,57 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const btn = (text, callback_data) => ({ text, callback_data });
 const back = [btn('🔙 В замок', 'home')];
 const cap = (r) => r.store * 2000;
-const freePeople = (r) => r.pop - r.villages.reduce((s, v) => s + v.level * 150, 0);
+const landCount = (r) => Object.values(r.land || {}).reduce((a, b) => a + b, 0);
+const freePeople = (r) => r.pop - r.villages.reduce((s, v) => s + v.level * 150, 0) - landCount(r) * 20;
+const Lot = mongoose.model('Lot', new mongoose.Schema({ seller: Number, res: String, amount: Number, price: Number }));
+const Work = mongoose.model('Work', new mongoose.Schema({ _id: String, level: Number, wood: Number, stone: Number }));
+const works = new Map(); // уровень общей стройки по краям
+const SEASON = 3 * 3600000; // один сезон: 3 часа
+const SEASONS = ['🌱 Весна', '☀️ Лето', '🍂 Осень', '❄️ Зима'];
+const season = (t = Date.now()) => Math.floor(t / SEASON) % 4;
+const LAND = { food: 'Поле', wood: 'Лесосека', stone: 'Каменоломня' };
 const price = (c) => Object.entries(c).map(([k, v]) => `${v}${RES[k]}`).join(' ');
 
 async function show(id, msgId, text, keys = [], image) {
   const opts = { parse_mode: 'HTML', reply_markup: { inline_keyboard: keys } };
-  const file = image && path.join(__dirname, `${image}.png`);
+  const spare = { land: 'village', market: 'village', near: 'gate', work: 'castle' };
+  const found = image && fs.existsSync(path.join(__dirname, `${image}.png`)) ? image : spare[image] || image;
+  const file = found && path.join(__dirname, `${found}.png`);
   if (file && fs.existsSync(file)) await bot.sendPhoto(id, file, { caption: text, ...opts });
   else await bot.sendMessage(id, text, opts);
   if (msgId) await bot.deleteMessage(id, msgId).catch(() => {});
 }
 
 // --- ХОЗЯЙСТВО (скорость тестовая: всё считается по минутам) ---
-function income(r) {
+function income(r, time = Date.now()) {
   const g = { wood: 5, stone: 5, food: 5, gold: 5 };
   for (const k in g) g[k] *= r.castle;
   for (const v of r.villages) g[v.spec] += SPECS[v.spec][1] * v.level;
+  for (const [k, n] of Object.entries(r.land || {})) g[k] += n * 15;
   g.food += (r.mill || 0) * 20;
   g.gold += (r.fair || 0) * 20;
   g[REGIONS[r.region][1]] *= 1.5;
+  if (season(time) === 3) g.food *= 0.3;
   g.food -= r.pop / 50 + (r.army || 0) / 5;
-  g.gold += r.pop / 100;
+  g.gold += r.pop / 100 + (works.get(r.region) || 0) * 15;
   return g;
 }
 
 function produce(r, until) {
   const minutes = Math.floor((until - r.last) / 60000);
   if (minutes < 1) return;
-  for (const [k, v] of Object.entries(income(r))) {
-    const next = r[k] + Math.round(v * minutes);
-    r[k] = Math.max(0, v > 0 ? Math.min(next, Math.max(cap(r), r[k])) : next);
+  const end = r.last + minutes * 60000;
+  const sum = { wood: 0, stone: 0, food: 0, gold: 0 };
+  for (let t = r.last; t < end;) {
+    const next = Math.min(end, (Math.floor(t / SEASON) + 1) * SEASON);
+    for (const [k, v] of Object.entries(income(r, t))) sum[k] += v * (next - t) / 60000;
+    t = next;
   }
-  r.last += minutes * 60000;
+  for (const [k, v] of Object.entries(sum)) {
+    const total = r[k] + Math.round(v);
+    r[k] = Math.max(0, v > 0 ? Math.min(total, Math.max(cap(r), r[k])) : total);
+  }
+  r.last = end;
 }
 
 function finish(r) {
@@ -143,7 +163,11 @@ const EVENTS = [
   ['Сюзерен просит зерно для своих людей.', ['Отдать', { food: -300, gold: 350 }, 'Сюзерен щедро отблагодарил.'], ['Отказать', { gold: -100 }, 'Пришлось платить пошлину.']],
   ['Крестьяне хотят устроить праздник урожая.', ['Оплатить', { gold: -200, pop: 40 }, 'Слух о празднике привлёк новых людей.'], ['Не время', {}, 'Крестьяне разошлись.']],
   ['Егеря нашли поваленный бурей лес.', ['Вывезти', { wood: 300, food: -100 }, 'Дрова и брёвна ваши.'], ['Оставить', {}, 'Лес так и гниёт.']],
-  ['Странствующий лекарь просит плату за помощь деревне.', ['Заплатить', { gold: -150, pop: 30 }, 'Больные поправились.'], ['Прогнать', { pop: -30 }, 'Хворь унесла людей.']]
+  ['Странствующий лекарь просит плату за помощь деревне.', ['Заплатить', { gold: -150, pop: 30 }, 'Больные поправились.'], ['Прогнать', { pop: -30 }, 'Хворь унесла людей.']],
+  ['Кузнец предлагает вооружить крестьян.', ['Заплатить 200💰', { gold: -200, army: 10 }, 'В дружине 10 новых воинов.'], ['Отказаться', {}, 'Кузнец ушёл к соседям.']],
+  ['В амбаре завелись крысы.', ['Нанять крысолова', { gold: -100 }, 'Зерно спасено.'], ['Само пройдёт', { food: -250 }, 'Крысы попировали.']],
+  ['Рудознатцы нашли жилу в холмах.', ['Разработать', { wood: -200, gold: 400 }, 'Жила оказалась богатой.'], ['Не рисковать', {}, 'Холмы хранят свою тайну.']],
+  ['Бродячий певец просит стол и кров.', ['Накормить', { food: -100, pop: 15 }, 'Его песни о вашем доме манят людей.'], ['Прогнать', {}, 'Он сложил о вас обидную песню.']]
 ];
 const QUESTS = [
   ['Постройте новые дома', (r) => r.houses >= 1],
@@ -152,8 +176,116 @@ const QUESTS = [
   ['Улучшите замок', (r) => r.castle >= 2],
   ['Откройте ярмарку', (r) => r.fair >= 1],
   ['Соберите дружину в 50 воинов', (r) => r.army >= 50],
-  ['Возведите ступень «Замок»', (r) => r.castle >= 3]
+  ['Возведите ступень «Замок»', (r) => r.castle >= 3],
+  ['Освойте 3 участка земли', (r) => landCount(r) >= 3],
+  ['Помогите общей стройке края', (r) => r.given >= 1],
+  ['Соберите 100 воинов', (r) => r.army >= 100]
 ];
+const later = (id, fn) => inQueue(id, async () => {
+  const o = await Realm.findById(id);
+  if (o) { fn(o); await o.save(); }
+}).catch((e) => console.log('Ошибка:', e.message));
+const tell = (id, text) => bot.sendMessage(id, text, { parse_mode: 'HTML' }).catch(() => {});
+
+// --- ЗЕМЛИ И ОНЛАЙН ---
+async function extra(r, msgId, cmd, a, b) {
+  const id = r._id, me = `${r.crest} Дом ${esc(r.house)}`;
+  if (cmd === 'land') {
+    if (LAND[a]) {
+      const cost = 200 * (landCount(r) + 1);
+      if (landCount(r) >= r.castle * 2) return 'Для новых участков улучшите замок';
+      if (r.gold < cost || freePeople(r) < 20) return `Нужно ${cost}💰 и 20 свободных людей`;
+      r.gold -= cost; r.land = { ...r.land, [a]: (r.land?.[a] || 0) + 1 }; await r.save();
+    }
+    return show(id, msgId, `🌾 <b>Земли</b> ${landCount(r)}/${r.castle * 2}\n\n${Object.entries(LAND).map(([k, n]) => `${n}: ${r.land?.[k] || 0} (+15${RES[k]}/мин каждый)`).join('\n')}\n\nНовый участок: ${200 * (landCount(r) + 1)}💰, 20 людей`,
+      [Object.entries(LAND).map(([k, n]) => btn(`➕ ${n}`, `land:${k}`)), back], 'land');
+  }
+  if (cmd === 'world') return show(id, msgId, '🤝 <b>Мир</b>', [[btn('🛒 Рынок', 'market'), btn('✉️ Соседи', 'near')], [btn('🌉 Общая стройка', 'work')], back], 'near');
+
+  if (cmd === 'sell') {
+    if (!a) return show(id, msgId, 'Что продать? Партия: 200 штук.', [['wood', 'stone', 'food'].map((k) => btn(RES[k], `sell:${k}`)), back]);
+    if (!['wood', 'stone', 'food'].includes(a)) return;
+    if (!b) return show(id, msgId, `За сколько отдать 200${RES[a]}?`, [[100, 200, 300].map((n) => btn(`${n}💰`, `sell:${a}:${n}`)), back]);
+    if (![100, 200, 300].includes(Number(b))) return;
+    if (r[a] < 200) return 'Не хватает товара';
+    if (await Lot.countDocuments({ seller: id }) >= 3) return 'Не больше 3 лотов сразу';
+    r[a] -= 200; await r.save();
+    await Lot.create({ seller: id, res: a, amount: 200, price: Number(b) });
+    cmd = 'market';
+  }
+  if (cmd === 'buy') {
+    const lot = await Lot.findByIdAndDelete(a);
+    if (!lot) return 'Уже продано';
+    const own = lot.seller === id;
+    if (!own && r.gold < lot.price) { await Lot.create(lot.toObject()); return 'Не хватает золота'; }
+    if (!own) {
+      r.gold -= lot.price;
+      later(lot.seller, (o) => { o.gold += lot.price; });
+      tell(lot.seller, `💰 ${me} купил ваш товар за ${lot.price}💰`);
+    }
+    r[lot.res] += lot.amount; await r.save();
+    cmd = 'market';
+  }
+  if (cmd === 'market') {
+    const lots = await Lot.find().sort({ _id: -1 }).limit(8);
+    return show(id, msgId, `🛒 <b>Рынок</b>\n${lots.length ? 'Нажмите, чтобы купить. Свой лот снимается.' : 'Пока пусто.'}\nУ вас ${r.gold}💰`,
+      [...lots.map((l) => [btn(`${l.seller === id ? '↩️ Снять' : '🛍️'} ${l.amount}${RES[l.res]} за ${l.price}💰`, `buy:${l._id}`)]), [btn('📤 Продать', 'sell')], back], 'market');
+  }
+  if (cmd === 'near') {
+    const list = await Realm.find({ step: 'done', region: r.region, _id: { $ne: id } }).limit(8);
+    return show(id, msgId, list.length ? '✉️ <b>Лорды вашего края</b>' : 'В вашем крае пока нет соседей. Позовите друга!',
+      [...list.map((o) => [btn(`${o.crest} ${o.house}`, `lord:${o._id}`)]), back], 'near');
+  }
+  if (['lord', 'gift', 'write', 'war'].includes(cmd)) {
+    const o = await Realm.findById(Number(a));
+    if (!o || o._id === id || o.region !== r.region) return 'Сосед не найден';
+    if (cmd === 'write') { r.letterTo = o._id; await r.save(); return show(id, msgId, 'Напишите письмо одним сообщением.', [back]); }
+    if (cmd === 'gift') {
+      if (!RES[b] || r[b] < 100) return 'Не хватает';
+      r[b] -= 100; await r.save();
+      later(o._id, (x) => { x[b] += 100; });
+      tell(o._id, `🎁 ${me} прислал вам 100${RES[b]}`);
+      return 'Дар отправлен';
+    }
+    if (cmd === 'war') {
+      if (!(r.army >= 20)) return 'Для похода нужно 20 воинов';
+      if (r.warAt > Date.now()) return 'Войско ещё отдыхает';
+      if (o.shield > Date.now()) return 'Этот дом пока под защитой сюзерена';
+      const def = o.army || 0;
+      const win = Math.random() < r.army / (r.army + def + 10);
+      r.army -= Math.ceil(r.army * (win ? 0.1 : 0.25));
+      r.warAt = Date.now() + 600000; r.shield = 0;
+      const loot = {};
+      if (win) for (const k in RES) { loot[k] = Math.floor(o[k] * 0.1); r[k] += loot[k]; }
+      await r.save();
+      later(o._id, (x) => {
+        x.shield = Date.now() + 1800000;
+        for (const k in loot) x[k] = Math.max(0, x[k] - loot[k]);
+        if (win) x.army = Math.floor((x.army || 0) * 0.9);
+      });
+      tell(o._id, win ? `⚔️ ${me} разграбил часть ваших запасов!` : `🛡️ Вы отбили набег. Нападал ${me}`);
+      return win ? `Победа! Добыча: ${price(loot)}` : 'Поражение';
+    }
+    return show(id, msgId, `${o.crest} <b>Дом ${esc(o.house)}</b>\n<i>«${esc(o.motto)}»</i>\n${CASTLES[o.castle - 1]} «${o.holding}»`,
+      [[btn('✉️ Письмо', `write:${o._id}`), btn('⚔️ Поход', `war:${o._id}`)], ['food', 'wood', 'gold'].map((k) => btn(`🎁 100${RES[k]}`, `gift:${o._id}:${k}`)), back], 'near');
+  }
+  if (cmd === 'work') {
+    const key = { _id: r.region };
+    let w = await Work.findOneAndUpdate(key, { $setOnInsert: { level: 0, wood: 0, stone: 0 } }, { upsert: true, new: true });
+    if (a === 'give') {
+      if (r.wood < 100 || r.stone < 100) return 'Нужно 100🪵 и 100🪨';
+      r.wood -= 100; r.stone -= 100; r.given = (r.given || 0) + 1; await r.save();
+      w = await Work.findOneAndUpdate(key, { $inc: { wood: 100, stone: 100 } }, { new: true });
+      const goal = 1000 * (w.level + 1);
+      if (w.wood >= goal) w = await Work.findOneAndUpdate({ ...key, level: w.level }, { $inc: { level: 1, wood: -goal, stone: -goal } }, { new: true }) || w;
+    }
+    works.set(r.region, w.level);
+    return show(id, msgId, `🌉 <b>Общая стройка края</b>\nУровень ${w.level}: всем лордам +${w.level * 15}💰/мин\nСобрано ${w.wood} из ${1000 * (w.level + 1)} дерева и камня`,
+      [[btn('Внести 100🪵 100🪨', 'work:give')], back], 'work');
+  }
+}
+
+
 
 function change(r, effects) {
   for (const [k, v] of Object.entries(effects)) r[k] = Math.max(0, r[k] + v);
@@ -165,12 +297,12 @@ function home(r, msgId, news = '') {
   const g = income(r);
   const stock = Object.keys(RES).map((k) => `${RES[k]} ${r[k]} (${g[k] >= 0 ? '+' : ''}${Math.round(g[k])}/мин)`);
   const quest = QUESTS[r.quest || 0];
-  const keys = [[btn('🏰 Стройка', 'build'), btn('🏘️ Деревни', 'villages')], [btn('⚔️ Дружина', 'army'), btn('🔄 Обновить', 'home')]];
+  const keys = [[btn('🏰 Стройка', 'build'), btn('🏘️ Деревни', 'villages')], [btn('⚔️ Дружина', 'army'), btn('🌾 Земли', 'land')], [btn('🤝 Мир', 'world'), btn('🔄 Обновить', 'home')]];
   if (r.event >= 0 && r.event !== null && r.event !== undefined) keys.unshift([btn('❗ Вас ждут у ворот', 'event')]);
   const task = quest ? `\n\n📜 Управляющий: ${quest[0]} (награда 300💰)` : '';
   const job = r.job ? `\n\n🔨 ${r.job.title}: ещё ${Math.max(1, Math.ceil((r.job.end - Date.now()) / 1000))} сек` : '';
   return show(r._id, msgId,
-    `${news}${r.crest} <b>Дом ${esc(r.house)}</b>\n<i>«${esc(r.motto)}»</i>\n\n🏰 ${CASTLES[r.castle - 1]} «${r.holding}»\n🗺️ ${region}, сюзерен: ${lord}\n👥 ${r.pop} (свободны ${freePeople(r)})\n\n${stock.join('\n')}\nСклад: до ${cap(r)}\n⚔️ Воинов: ${r.army || 0}${job}${task}`,
+    `${news}${r.crest} <b>Дом ${esc(r.house)}</b>\n<i>«${esc(r.motto)}»</i>\n\n🏰 ${CASTLES[r.castle - 1]} «${r.holding}»\n${SEASONS[season()]}\n🗺️ ${region}, сюзерен: ${lord}\n👥 ${r.pop} (свободны ${freePeople(r)})\n\n${stock.join('\n')}\nСклад: до ${cap(r)}\n⚔️ Воинов: ${r.army || 0}${job}${task}`,
     keys, 'castle');
 }
 
@@ -207,7 +339,7 @@ async function settle(r, i) {
   const n = names.findIndex((_, k) => !taken.has(`${i}-${k}`));
   if (n < 0) return false;
   Object.assign(r, {
-    step: 'done', region: String(i), place: `${i}-${n}`, holding: names[n],
+    step: 'done', region: String(i), shield: Date.now() + 3600000, place: `${i}-${n}`, holding: names[n],
     wood: 600, stone: 500, food: 800, gold: 1000, pop: 500, castle: 1, houses: 0, store: 1, last: Date.now(),
     villages: [{ name: VILLAGES[0], spec: 'food', level: 1 }, { name: VILLAGES[1], spec: 'wood', level: 1 }]
   });
@@ -233,6 +365,8 @@ async function onButton(id, msgId, data) {
   }
 
   const news = await update(r);
+  if (r.letterTo) { r.letterTo = null; await r.save(); }
+  if (['land', 'world', 'market', 'sell', 'buy', 'near', 'lord', 'gift', 'write', 'war', 'work'].includes(cmd)) return extra(r, msgId, cmd, a, b);
   if (cmd === 'event' && EVENTS[r.event]) {
     const [text, ...choices] = EVENTS[r.event];
     return show(id, msgId, `❗ ${text}`, [choices.map((c, i) => btn(c[0], `do:${r.event}:${i}`))], 'gate');
@@ -300,6 +434,12 @@ async function onText(id, text) {
     if (r.step !== 'done') return ask(r);
     return home(r, null, await update(r));
   }
+  if (r?.letterTo) {
+    const to = r.letterTo;
+    r.letterTo = null; await r.save();
+    await tell(to, `✉️ <b>Письмо от дома ${esc(r.house)}</b>\n${esc(text.slice(0, 500))}`);
+    return bot.sendMessage(id, 'Гонец отправлен. /start');
+  }
   if (!r || (r.step !== 'name' && r.step !== 'motto')) return;
   const value = text.trim();
   const max = r.step === 'name' ? 24 : 60;
@@ -337,5 +477,5 @@ bot.on('callback_query', async (q) => {
 bot.on('polling_error', (e) => console.log('Ошибка Telegram:', e.message));
 
 mongoose.connect(MONGO_URI)
-  .then(async () => { await bot.startPolling(); console.log('🔥 Бот запущен!'); })
+  .then(async () => { for (const w of await Work.find()) works.set(w._id, w.level); await bot.startPolling(); console.log('🔥 Бот запущен!'); })
   .catch((e) => { console.error('❌ Не удалось запустить:', e.message); process.exit(1); });
