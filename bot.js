@@ -1,7 +1,7 @@
 const TelegramBot = require('node-telegram-bot-api');
 const http = require('http');
 
-// Фейковый сервер для Render
+// Фейковый сервер для Render, чтобы он не выключал бота
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end('Bot is running!\n');
@@ -11,7 +11,7 @@ server.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);
 });
 
-// ТВОЙ ТОКЕН
+// ТВОЙ НОВЫЙ ТОКЕН
 const TOKEN = '9234885623:AAEvLxYbgMQ3ZBTNOKsaXWDMSRFMHbbJdGc';
 const bot = new TelegramBot(TOKEN, { polling: true });
 
@@ -30,6 +30,7 @@ function getPlayer(id, name) {
   return players[id];
 }
 
+// Пассивный доход каждые 10 секунд
 setInterval(() => {
   const now = Date.now();
   for (const id in players) {
@@ -58,7 +59,7 @@ function getMainMenu(chatId, p, edit = false) {
   };
 
   if (edit) {
-    bot.editMessageText(text, { chat_id: chatId, message_id: p.msgId, parse_mode: 'HTML', reply_markup: keyboard });
+    bot.editMessageText(text, { chat_id: chatId, message_id: p.msgId, parse_mode: 'HTML', reply_markup: keyboard }).catch(()=>{});
   } else {
     bot.sendMessage(chatId, text, { parse_mode: 'HTML', reply_markup: keyboard }).then(msg => {
       p.msgId = msg.message_id;
@@ -115,7 +116,7 @@ bot.on('callback_query', (query) => {
         [{ text: "🔙 Назад", callback_data: "menu_main" }]
       ]
     };
-    bot.editMessageText(text, { chat_id: chatId, message_id: msgId, parse_mode: 'HTML', reply_markup: keyboard });
+    bot.editMessageText(text, { chat_id: chatId, message_id: msgId, parse_mode: 'HTML', reply_markup: keyboard }).catch(()=>{});
     bot.answerCallbackQuery(query.id);
   }
   else if (data.startsWith("build_")) {
@@ -128,7 +129,8 @@ bot.on('callback_query', (query) => {
 
     if (success) {
       bot.answerCallbackQuery(query.id, { text: "✅ Построено!" });
-      bot.editMessageText(`🏗️ <b>Строительство</b>\n\n🏠 Дома: ${p.houses} шт.\n🌾 Фермы: ${p.farms} шт.\n⛏️ Шахты: ${p.mines} шт.`, { chat_id: chatId, message_id: msgId, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: "🔙 Назад", callback_data: "menu_main" }]] } });
+      const text = `🏗️ <b>Строительство</b>\n➖➖➖➖➖➖➖➖➖➖\n🏠 Дома: ${p.houses} шт. (100🪵, 50🪨)\n🌾 Фермы: ${p.farms} шт. (150🪵)\n⛏️ Шахты: ${p.mines} шт. (150🪵)`;
+      bot.editMessageText(text, { chat_id: chatId, message_id: msgId, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: "🔙 Назад", callback_data: "menu_main" }]] } }).catch(()=>{});
     } else {
       bot.answerCallbackQuery(query.id, { text: "❌ Мало ресурсов!", show_alert: true });
     }
@@ -138,13 +140,16 @@ bot.on('callback_query', (query) => {
     bot.editMessageText(`💬 <b>Мировой чат</b>\nНапиши сообщение, его увидят все Лорды!`, {
       chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
       reply_markup: { inline_keyboard: [[{ text: "🚪 Выйти", callback_data: "chat_exit" }]] }
-    });
+    }).catch(()=>{});
     bot.answerCallbackQuery(query.id);
   }
   else if (data === "chat_exit") {
     chatUsers.delete(chatId);
     getMainMenu(chatId, p, true);
     bot.answerCallbackQuery(query.id);
+  }
+  else if (data === "menu_clan") {
+    bot.answerCallbackQuery(query.id, { text: "Кланы появятся в следующем обновлении!", show_alert: true });
   }
 });
 
@@ -154,7 +159,7 @@ bot.on('message', (msg) => {
     const p = getPlayer(chatId, msg.from.first_name || "Лорд");
     const text = `💬 <b>${p.name}:</b> ${msg.text}`;
     chatUsers.forEach(id => {
-      if (id !== chatId) bot.sendMessage(id, text, { parse_mode: 'HTML' });
+      if (id !== chatId) bot.sendMessage(id, text, { parse_mode: 'HTML' }).catch(()=>{});
     });
     bot.sendMessage(chatId, text, { parse_mode: 'HTML' });
   }
