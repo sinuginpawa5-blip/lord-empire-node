@@ -12,7 +12,7 @@ server.listen(PORT, () => {
 });
 
 // ТВОЙ ТОКЕН
-const TOKEN = '9234885623:AAEU3ODaISC69FWT3szbdBXDxuLGNI-jkgl';
+const TOKEN = '9234885623:AAEvLxYbgMQ3ZBTNOKsaXWDMSRFMHbbJdGc';
 const bot = new TelegramBot(TOKEN, { polling: true });
 
 const players = {};
