@@ -1,6 +1,8 @@
 const TelegramBot = require('node-telegram-bot-api');
 const http = require('http');
 const mongoose = require('mongoose');
+const fs = require('fs');
+const path = require('path');
 
 const TOKEN = process.env.BOT_TOKEN || '9234885623:AAEvLxYbgMQ3ZBTNOkSaXWDMSRFMHbbJdGc';
 const MONGO_URI = process.env.MONGO_URI || 'mongodb+srv://sinuginpawa5_db_user:pawa007@cluster0.ssa8mlc.mongodb.net/lord_empire?retryWrites=true&w=majority';
@@ -13,6 +15,7 @@ const Realm = mongoose.model('Realm', new mongoose.Schema({
   wood: Number, stone: Number, food: Number, gold: Number,
   pop: Number, castle: Number, houses: Number, store: Number,
   villages: [{ _id: false, name: String, spec: String, level: Number }],
+  army: Number, mill: Number, fair: Number, quest: Number, event: Number, eventAt: Number, raidAt: Number,
   job: { type: mongoose.Schema.Types.Mixed, default: null }, last: Number
 }, { minimize: false }));
 
@@ -42,13 +45,12 @@ const cap = (r) => r.store * 2000;
 const freePeople = (r) => r.pop - r.villages.reduce((s, v) => s + v.level * 150, 0);
 const price = (c) => Object.entries(c).map(([k, v]) => `${v}${RES[k]}`).join(' ');
 
-async function show(id, msgId, text, keys = []) {
+async function show(id, msgId, text, keys = [], image) {
   const opts = { parse_mode: 'HTML', reply_markup: { inline_keyboard: keys } };
-  if (msgId) {
-    try { return await bot.editMessageText(text, { chat_id: id, message_id: msgId, ...opts }); }
-    catch (e) { if (e.message.includes('not modified')) return; }
-  }
-  await bot.sendMessage(id, text, opts);
+  const file = image && path.join(__dirname, `${image}.png`);
+  if (file && fs.existsSync(file)) await bot.sendPhoto(id, file, { caption: text, ...opts });
+  else await bot.sendMessage(id, text, opts);
+  if (msgId) await bot.deleteMessage(id, msgId).catch(() => {});
 }
 
 // --- ХОЗЯЙСТВО (скорость тестовая: всё считается по минутам) ---
@@ -56,8 +58,10 @@ function income(r) {
   const g = { wood: 5, stone: 5, food: 5, gold: 5 };
   for (const k in g) g[k] *= r.castle;
   for (const v of r.villages) g[v.spec] += SPECS[v.spec][1] * v.level;
+  g.food += (r.mill || 0) * 20;
+  g.gold += (r.fair || 0) * 20;
   g[REGIONS[r.region][1]] *= 1.5;
-  g.food -= r.pop / 50;
+  g.food -= r.pop / 50 + (r.army || 0) / 5;
   g.gold += r.pop / 100;
   return g;
 }
@@ -77,6 +81,7 @@ function finish(r) {
   if (j.type === 'castle') r.castle++;
   if (j.type === 'houses') { r.houses++; r.pop += 100; }
   if (j.type === 'store') r.store++;
+  if (j.type === 'mill' || j.type === 'fair') r[j.type] = (r[j.type] || 0) + 1;
   if (j.type === 'village') r.villages[j.i].level++;
   if (j.type === 'new') r.villages.push({ name: VILLAGES[r.villages.length], spec: j.spec, level: 1 });
   r.job = null;
@@ -91,6 +96,12 @@ async function update(r) {
     finish(r);
   }
   produce(r, Date.now());
+  if ((r.event === null || r.event === undefined) && Date.now() >= (r.eventAt || 0)) r.event = Math.floor(Math.random() * EVENTS.length);
+  const q = QUESTS[r.quest || 0];
+  if (q && q[1](r)) {
+    r.gold += 300; r.quest = (r.quest || 0) + 1;
+    news.push(`🎖️ Поручение выполнено: ${q[0]}, +300💰`);
+  }
   if (away > 600000) {
     const got = Object.keys(RES).map((k) => `${r[k] >= before[k] ? '+' : ''}${r[k] - before[k]}${RES[k]}`);
     news.push(`📦 Запасы: ${got.join(' ')}`);
@@ -108,6 +119,10 @@ function plan(r, type, i) {
   }
   if (type === 'houses') return { title: 'новые дома (+100 жителей)', min: 2, cost: { wood: 150 + 50 * r.houses, stone: 50 + 25 * r.houses } };
   if (type === 'store') return { title: 'склады побольше', min: 2 * r.store, cost: { wood: 200 * r.store, stone: 150 * r.store } };
+  if (type === 'mill' || type === 'fair') {
+    const n = (r[type] || 0) + 1;
+    return { title: type === 'mill' ? 'мельница (+еда)' : 'ярмарка (+золото)', min: 2 * n, cost: { wood: 250 * n, stone: 150 * n } };
+  }
   if (type === 'village') {
     const v = r.villages[i];
     if (!v) return null;
@@ -121,32 +136,59 @@ function plan(r, type, i) {
   return null;
 }
 
+// --- СОБЫТИЯ: текст, затем два варианта [кнопка, изменения, итог] ---
+const EVENTS = [
+  ['У ворот беженцы. Просят приюта.', ['Принять', { pop: 60, food: -200 }, 'Рук стало больше.'], ['Прогнать', { pop: -20 }, 'Часть крестьян ушла, не одобрив этого.']],
+  ['Купец предлагает камень по дешёвке.', ['Купить за 150💰', { gold: -150, stone: 300 }, 'Камень на складе.'], ['Отказаться', {}, 'Купец уехал.']],
+  ['Сюзерен просит зерно для своих людей.', ['Отдать', { food: -300, gold: 350 }, 'Сюзерен щедро отблагодарил.'], ['Отказать', { gold: -100 }, 'Пришлось платить пошлину.']],
+  ['Крестьяне хотят устроить праздник урожая.', ['Оплатить', { gold: -200, pop: 40 }, 'Слух о празднике привлёк новых людей.'], ['Не время', {}, 'Крестьяне разошлись.']],
+  ['Егеря нашли поваленный бурей лес.', ['Вывезти', { wood: 300, food: -100 }, 'Дрова и брёвна ваши.'], ['Оставить', {}, 'Лес так и гниёт.']],
+  ['Странствующий лекарь просит плату за помощь деревне.', ['Заплатить', { gold: -150, pop: 30 }, 'Больные поправились.'], ['Прогнать', { pop: -30 }, 'Хворь унесла людей.']]
+];
+const QUESTS = [
+  ['Постройте новые дома', (r) => r.houses >= 1],
+  ['Наберите 10 воинов', (r) => r.army >= 10],
+  ['Постройте мельницу', (r) => r.mill >= 1],
+  ['Улучшите замок', (r) => r.castle >= 2],
+  ['Откройте ярмарку', (r) => r.fair >= 1],
+  ['Соберите дружину в 50 воинов', (r) => r.army >= 50],
+  ['Возведите ступень «Замок»', (r) => r.castle >= 3]
+];
+
+function change(r, effects) {
+  for (const [k, v] of Object.entries(effects)) r[k] = Math.max(0, r[k] + v);
+}
+
 // --- ЭКРАНЫ ---
 function home(r, msgId, news = '') {
   const [region, , lord] = REGIONS[r.region];
   const g = income(r);
   const stock = Object.keys(RES).map((k) => `${RES[k]} ${r[k]} (${g[k] >= 0 ? '+' : ''}${Math.round(g[k])}/мин)`);
-  const job = r.job ? `\n\n🔨 ${r.job.title}: ещё ${Math.ceil((r.job.end - Date.now()) / 60000)} мин` : '';
+  const quest = QUESTS[r.quest || 0];
+  const keys = [[btn('🏰 Стройка', 'build'), btn('🏘️ Деревни', 'villages')], [btn('⚔️ Дружина', 'army'), btn('🔄 Обновить', 'home')]];
+  if (r.event >= 0 && r.event !== null && r.event !== undefined) keys.unshift([btn('❗ Вас ждут у ворот', 'event')]);
+  const task = quest ? `\n\n📜 Управляющий: ${quest[0]} (награда 300💰)` : '';
+  const job = r.job ? `\n\n🔨 ${r.job.title}: ещё ${Math.max(1, Math.ceil((r.job.end - Date.now()) / 1000))} сек` : '';
   return show(r._id, msgId,
-    `${news}${r.crest} <b>Дом ${esc(r.house)}</b>\n<i>«${esc(r.motto)}»</i>\n\n🏰 ${CASTLES[r.castle - 1]} «${r.holding}»\n🗺️ ${region}, сюзерен: ${lord}\n👥 ${r.pop} (свободны ${freePeople(r)})\n\n${stock.join('\n')}\nСклад: до ${cap(r)}${job}`,
-    [[btn('🏰 Стройка', 'build'), btn('🏘️ Деревни', 'villages')], [btn('🔄 Обновить', 'home')]]);
+    `${news}${r.crest} <b>Дом ${esc(r.house)}</b>\n<i>«${esc(r.motto)}»</i>\n\n🏰 ${CASTLES[r.castle - 1]} «${r.holding}»\n🗺️ ${region}, сюзерен: ${lord}\n👥 ${r.pop} (свободны ${freePeople(r)})\n\n${stock.join('\n')}\nСклад: до ${cap(r)}\n⚔️ Воинов: ${r.army || 0}${job}${task}`,
+    keys, 'castle');
 }
 
 function buildScreen(r, msgId) {
-  const list = ['castle', 'houses', 'store'].map((t) => [t, plan(r, t)]).filter(([, p]) => p);
+  const list = ['castle', 'houses', 'store', 'mill', 'fair'].map((t) => [t, plan(r, t)]).filter(([, p]) => p);
   return show(r._id, msgId,
-    `🏰 <b>Стройка</b> (по одной за раз)\n\n${list.map(([, p]) => `${p.title}: ${price(p.cost)}, ${p.min} мин`).join('\n')}`,
-    [...list.map(([t, p]) => [btn(p.title, `b:${t}`)]), back]);
+    `🏰 <b>Стройка</b> (по одной за раз)\n\n${list.map(([, p]) => `${p.title}: ${price(p.cost)}, ${p.min * 20} сек`).join('\n')}`,
+    [...list.map(([t, p]) => [btn(p.title, `b:${t}`)]), back], 'castle');
 }
 
 function villageScreen(r, msgId) {
   const lines = r.villages.map((v, i) => {
     const p = plan(r, 'village', i);
-    return `<b>${v.name}</b>: ${SPECS[v.spec][0]}, уровень ${v.level}\nУлучшить: ${price(p.cost)}, ${p.min} мин`;
+    return `<b>${v.name}</b>: ${SPECS[v.spec][0]}, уровень ${v.level}\nУлучшить: ${price(p.cost)}, ${p.min * 20} сек`;
   });
   const keys = r.villages.map((v, i) => [btn(`⬆️ ${v.name}`, `b:village:${i}`), btn('🔁 Занятие', `spec:${i}`)]);
   if (r.villages.length < 3) keys.push([btn('➕ Новая деревня', 'b:new')]);
-  return show(r._id, msgId, `🏘️ <b>Деревни</b>\n\n${lines.join('\n\n')}`, [...keys, back]);
+  return show(r._id, msgId, `🏘️ <b>Деревни</b>\n\n${lines.join('\n\n')}`, [...keys, back], 'village');
 }
 
 // --- СОЗДАНИЕ ДОМА ---
@@ -191,6 +233,39 @@ async function onButton(id, msgId, data) {
   }
 
   const news = await update(r);
+  if (cmd === 'event' && EVENTS[r.event]) {
+    const [text, ...choices] = EVENTS[r.event];
+    return show(id, msgId, `❗ ${text}`, [choices.map((c, i) => btn(c[0], `do:${r.event}:${i}`))], 'gate');
+  }
+  if (cmd === 'do' && r.event === Number(a)) {
+    const [, effects, result] = EVENTS[a][Number(b) + 1];
+    if (effects.gold < 0 && r.gold < -effects.gold) return 'Не хватает золота';
+    if (effects.food < 0 && r.food < -effects.food) return 'Не хватает еды';
+    change(r, effects); r.event = null; r.eventAt = Date.now() + 90000; await r.save();
+    await home(r, msgId);
+    return result;
+  }
+  if (cmd === 'army' || cmd === 'hire' || cmd === 'raid') {
+    let note;
+    if (cmd === 'hire') {
+      if (r.gold < 150 || r.food < 100 || freePeople(r) < 10) return 'Нужно 150💰, 100🌾 и 10 свободных людей';
+      change(r, { gold: -150, food: -100, pop: -10 }); r.army = (r.army || 0) + 10;
+    }
+    if (cmd === 'raid') {
+      const wait = Math.ceil(((r.raidAt || 0) - Date.now()) / 1000);
+      if (wait > 0) return `Воины отдыхают ещё ${wait} сек`;
+      if (!(r.army >= 10)) return 'Нужно хотя бы 10 воинов';
+      const win = Math.random() < Math.min(0.9, 0.4 + r.army / 100);
+      const lost = Math.ceil(r.army * (win ? 0.05 : 0.25));
+      r.army -= lost; r.raidAt = Date.now() + 60000;
+      if (win) change(r, { gold: 250, wood: 150, stone: 150 });
+      note = win ? `Разбойники разбиты! +250💰 +150🪵 +150🪨. Потери: ${lost}` : `Поражение. Потери: ${lost}`;
+    }
+    await r.save();
+    await show(id, msgId, `⚔️ <b>Дружина</b>: ${r.army || 0} воинов\n\nНабор 10 воинов: 150💰 100🌾. Воины едят, но ходят на разбойников за добычей. Чем их больше, тем вернее победа.`,
+      [[btn('➕ Набрать 10', 'hire'), btn('🗡️ На разбойников', 'raid')], back], 'battle');
+    return note;
+  }
   if (cmd === 'build') return buildScreen(r, msgId);
   if (cmd === 'villages') return villageScreen(r, msgId);
 
@@ -211,7 +286,7 @@ async function onButton(id, msgId, data) {
     if (p.block) return p.block;
     if (Object.entries(p.cost).some(([k, v]) => r[k] < v)) return `Нужно ${price(p.cost)}`;
     for (const [k, v] of Object.entries(p.cost)) r[k] -= v;
-    r.job = { type: a, i: Number(b), spec: 'stone', title: p.title, end: Date.now() + p.min * 60000 };
+    r.job = { type: a, i: Number(b), spec: 'stone', title: p.title, end: Date.now() + p.min * 20000 };
     await r.save();
     return home(r, msgId);
   }
