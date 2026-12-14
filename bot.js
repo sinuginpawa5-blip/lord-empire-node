@@ -3,6 +3,7 @@ const http = require('http');
 const mongoose = require('mongoose');
 const fs = require('fs');
 const path = require('path');
+const { REGIONS } = require('./world');
 
 const ADMIN_ID = Number(process.env.ADMIN_ID) || 6218033232;
 
@@ -46,19 +47,6 @@ const Realm = mongoose.model('Realm', new mongoose.Schema({
   last: Number,
   activeAt: { type: Number, default: Date.now }
 }, { minimize: false }));
-
-// --- МИР: [название, бонусный ресурс, дом, владения] ---
-const REGIONS = [
-  ['Студёный край', 'wood', 'Инеевы', 'Последний Рубеж,Сосновый Дол,Серые Холмы,Белый Берег'],
-  ['Соляные острова', 'food', 'Солеваровы', 'Соляной Берег,Каменный Остров,Воронья Скала,Морской Предел'],
-  ['Заречье', 'food', 'Бродовы', 'Три Переправы,Речной Предел,Зелёный Брод,Старый Мост'],
-  ['Высокогорье', 'stone', 'Скальные', 'Каменный Перевал,Зелёная Долина,Соколиный Утёс,Тихие Воды'],
-  ['Златогорье', 'gold', 'Златичи', 'Золотые Холмы,Рысий Ручей,Медный Край,Западный Дол'],
-  ['Тучные долы', 'food', 'Нивины', 'Золотая Нива,Яблоневый Край,Южные Пашни,Тихий Сад'],
-  ['Грозовое побережье', 'wood', 'Громовы', 'Громовой Мыс,Дубовый Лес,Скалистый Берег,Дождливый Дол'],
-  ['Знойные пески', 'gold', 'Суховеевы', 'Красный Оазис,Песчаный Предел,Долина Пряностей,Южный Источник'],
-  ['Венечная земля', 'gold', 'Корона', 'Черноводные Холмы,Княжий Лес,Серебряный Брод,Восточный Берег']
-];
 
 const RES = { wood: '🪵', stone: '🪨', food: '🌾', gold: '💰' };
 const SPECS = {
@@ -129,7 +117,7 @@ function income(r, time = Date.now()) {
   for (const [k, n] of Object.entries(r.land || {})) g[k] += n * 15;
   g.food += (r.mill || 0) * 20;
   g.gold += (r.fair || 0) * 20;
-  g[REGIONS[r.region][1]] *= 1.5;
+  g[REGIONS[r.region].resource] *= 1.5;
   if (season(time) === 3) g.food *= 0.3;
   g.food -= r.pop / 50 + (r.army || 0) / 5;
   g.gold += r.pop / 100 + (works.get(r.region) || 0) * 15;
@@ -355,7 +343,9 @@ async function extra(r, msgId, cmd, a, b) {
   }
 
   if (cmd === 'market') {
-    const lots = await Lot.find().sort({ _id: -1 }).limit(8);
+    const mine = await Lot.find({ seller: id }).sort({ _id: -1 });
+    const others = await Lot.find({ seller: { $ne: id } }).sort({ _id: -1 }).limit(8);
+    const lots = [...mine, ...others];
     return show(id, msgId, `🛒 <b>Рынок</b>\n${lots.length ? 'Нажмите, чтобы купить. Свой лот снимается.' : 'Пока пусто.'}\nУ вас ${r.gold}💰`,
       [...lots.map((l) => [btn(`${l.seller === id ? '↩️ Снять' : '🛍️'} ${l.amount}${RES[l.res]} за ${l.price}💰`, `buy:${l._id}`)]), [btn('📤 Продать', 'sell')], back], 'market');
   }
@@ -438,7 +428,7 @@ function change(r, effects) {
 
 // --- ЭКРАНЫ ---
 function home(r, msgId, news = '') {
-  const [region, , lord] = REGIONS[r.region];
+  const { name: region, greatHouse: lord } = REGIONS[r.region];
   const g = income(r);
   const stock = Object.keys(RES).map((k) => `${RES[k]} ${r[k]} (${g[k] >= 0 ? '+' : ''}${Math.round(g[k])}/мин)`);
   const quest = QUESTS[r.quest || 0];
@@ -487,12 +477,12 @@ function ask(r, msgId) {
       [CRESTS.slice(0, 4), CRESTS.slice(4)].map((row) => row.map((c) => btn(c, `crest:${c}`))));
   }
   return show(r._id, msgId, 'Выберите край. Значком отмечено, чем он богат.',
-    REGIONS.map((x, i) => [btn(`${x[0]} ${RES[x[1]]}`, `region:${i}`)]));
+    REGIONS.map((x, i) => [btn(`${x.name} ${RES[x.resource]}`, `region:${i}`)]));
 }
 
 async function settle(r, i) {
   const taken = new Set(await Realm.distinct('place', { region: String(i) }));
-  const names = REGIONS[i][3].split(',');
+  const names = REGIONS[i].holdings;
   let n = 0;
   while (taken.has(`${i}-${n}`)) n++;
   const holdingName = names[n] || `Удел №${n + 1}`;
@@ -569,7 +559,7 @@ async function adminPlayerCard(chatId, msgId, targetId) {
   const p = await Realm.findById(targetId);
   if (!p) return show(chatId, msgId, `❌ Игрок с ID <code>${targetId}</code> не найден.`, [[btn('🔙 В админку', 'adm:menu')]]);
 
-  const regName = p.region !== undefined && REGIONS[p.region] ? REGIONS[p.region][0] : 'Не выбран';
+  const regName = p.region !== undefined && REGIONS[p.region] ? REGIONS[p.region].name : 'Не выбран';
   const lastSeen = p.activeAt ? `${Math.max(0, Math.floor((Date.now() - p.activeAt) / 60000))} мин назад` : 'Неизвестно';
 
   const text =
@@ -605,7 +595,7 @@ async function broadcast(chatId, messageText) {
 
   for (const p of players) {
     try {
-      await bot.sendMessage(p._id, `📢 <b>Весть от короны</b>\n\n${messageText}`, {
+      await bot.sendMessage(p._id, `📢 <b>Весть от короны</b>\n\n${esc(messageText)}`, {
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [back] }
       });
@@ -616,7 +606,7 @@ async function broadcast(chatId, messageText) {
     await new Promise((res) => setTimeout(res, 40));
   }
 
-  return bot.sendMessage(chatId, `✅ <b>Рассылка завершена!</b>\nДоставлено: <b>${sent}</b>\nНе доставлено (бот заблокирован): <b>${failed}</b>`, { parse_mode: 'HTML' });
+  return bot.sendMessage(chatId, `✅ <b>Рассылка завершена!</b>\nДоставлено: <b>${sent}</b>\nНе доставлено: <b>${failed}</b>`, { parse_mode: 'HTML' });
 }
 
 async function onButton(id, msgId, data) {
@@ -690,6 +680,7 @@ async function onButton(id, msgId, data) {
     if (a === 'reset') {
       const targetId = Number(b);
       await Realm.findByIdAndDelete(targetId);
+      await Lot.deleteMany({ seller: targetId });
       await adminScreen(id, msgId);
       return 'Прогресс игрока удалён';
     }
@@ -848,6 +839,7 @@ async function onMessage(m) {
       const targetId = Number(text.split(/\s+/)[1]);
       if (!targetId) return bot.sendMessage(id, 'Укажите ID игрока: <code>/reset 123456789</code>', { parse_mode: 'HTML' });
       await Realm.findByIdAndDelete(targetId);
+      await Lot.deleteMany({ seller: targetId });
       return bot.sendMessage(id, `🗑️ Прогресс игрока <code>${targetId}</code> удалён.`, { parse_mode: 'HTML' });
     }
     if (text.startsWith('/send')) {
@@ -869,6 +861,11 @@ async function onMessage(m) {
 
   if (text.startsWith('/start')) {
     if (!r) r = await Realm.create({ _id: id, step: 'name', activeAt: Date.now() });
+    if (r.letterTo || r.supportMode) {
+      r.letterTo = null;
+      r.supportMode = false;
+      await r.save();
+    }
     if (r.step !== 'done') return ask(r);
     return home(r, null, await update(r));
   }
