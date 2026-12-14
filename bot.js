@@ -45,7 +45,12 @@ const Realm = mongoose.model('Realm', new mongoose.Schema({
   raidAt: Number,
   job: { type: mongoose.Schema.Types.Mixed, default: null },
   last: Number,
-  activeAt: { type: Number, default: Date.now }
+  activeAt: { type: Number, default: Date.now },
+  warnedAt: Number,
+  hunger: Number,
+  bandits: Number,
+  daily: Number,
+  streak: Number
 }, { minimize: false }));
 
 const RES = { wood: '🪵', stone: '🪨', food: '🌾', gold: '💰' };
@@ -86,6 +91,10 @@ const Work = mongoose.model('Work', new mongoose.Schema({
 
 const works = new Map();
 const SEASON = 3 * 3600000;
+const DAY = 24 * 3600000;
+const DAYS_AWAY = 7; // через столько дней без входа дом разграбят и удалят
+const HUNGER_STEP = 30; // каждые столько минут голода уходит 10% дружины
+const today = () => Math.floor((Date.now() + 3 * 3600000) / DAY); // сутки по Москве
 const SEASONS = ['🌱 Весна', '☀️ Лето', '🍂 Осень', '❄️ Зима'];
 const season = (t = Date.now()) => Math.floor(t / SEASON) % 4;
 const LAND = { food: 'Поле', wood: 'Лесосека', stone: 'Каменоломня' };
@@ -121,6 +130,8 @@ function income(r, time = Date.now()) {
   if (season(time) === 3) g.food *= 0.3;
   g.food -= r.pop / 50 + (r.army || 0) / 5;
   g.gold += r.pop / 100 + (works.get(r.region) || 0) * 15;
+  const left = 1 - Math.min(0.5, (r.bandits || 0) * 0.005);
+  for (const k of ['wood', 'stone', 'gold']) g[k] *= left;
   return g;
 }
 
@@ -128,15 +139,23 @@ function produce(r, until) {
   const minutes = Math.floor((until - r.last) / 60000);
   if (minutes < 1) return;
   const end = r.last + minutes * 60000;
-  const sum = { wood: 0, stone: 0, food: 0, gold: 0 };
   for (let t = r.last; t < end;) {
-    const next = Math.min(end, (Math.floor(t / SEASON) + 1) * SEASON);
-    for (const [k, v] of Object.entries(income(r, t))) sum[k] += v * (next - t) / 60000;
+    const next = Math.min(end, (Math.floor(t / SEASON) + 1) * SEASON, t + HUNGER_STEP * 60000);
+    const span = (next - t) / 60000;
+    const g = income(r, t);
+    const hungry = g.food < 0 ? Math.max(0, span - r.food / -g.food) : 0;
+    for (const [k, v] of Object.entries(g)) {
+      const total = r[k] + Math.round(v * span);
+      r[k] = Math.max(0, v > 0 ? Math.min(total, Math.max(cap(r), r[k])) : total);
+    }
+    r.hunger = r.food > 0 || g.food >= 0 ? 0 : (r.hunger || 0) + hungry;
+    while (r.hunger >= HUNGER_STEP) {
+      r.hunger -= HUNGER_STEP;
+      const gone = Math.ceil((r.army || 0) * 0.1);
+      r.army = (r.army || 0) - gone;
+      r.bandits = Math.min(100, (r.bandits || 0) + gone);
+    }
     t = next;
-  }
-  for (const [k, v] of Object.entries(sum)) {
-    const total = r[k] + Math.round(v);
-    r[k] = Math.max(0, v > 0 ? Math.min(total, Math.max(cap(r), r[k])) : total);
   }
   r.last = end;
 }
@@ -156,7 +175,7 @@ function finish(r) {
 }
 
 async function update(r) {
-  const before = { ...r.toObject() }, away = Date.now() - r.last, news = [];
+  const before = { ...r.toObject() }, wasBandits = r.bandits || 0, away = Date.now() - r.last, news = [];
   if (r.job && r.job.end <= Date.now()) {
     produce(r, r.job.end);
     news.push(`✅ Достроено: ${r.job.title}`);
@@ -165,6 +184,9 @@ async function update(r) {
   produce(r, Date.now());
   if ((r.event === null || r.event === undefined) && Date.now() >= (r.eventAt || 0)) {
     r.event = Math.floor(Math.random() * EVENTS.length);
+  }
+  if ((r.bandits || 0) > wasBandits) {
+    news.push(`🥷 Голод! Воины ушли в разбойники: ${r.bandits - wasBandits}`);
   }
   const q = QUESTS[r.quest || 0];
   if (q && q[1](r)) {
@@ -436,7 +458,7 @@ function home(r, msgId, news = '') {
     [btn('🏰 Стройка', 'build'), btn('🏘️ Деревни', 'villages')],
     [btn('⚔️ Дружина', 'army'), btn('🌾 Земли', 'land')],
     [btn('🤝 Мир', 'world'), btn('🔄 Обновить', 'home')],
-    [btn('🆘 Поддержка', 'support')]
+    [btn('🏆 Рейтинг', 'top'), btn('🆘 Поддержка', 'support')]
   ];
   if (r._id === ADMIN_ID) {
     keys.push([btn('👑 Админ-панель', 'adm:menu')]);
@@ -444,10 +466,11 @@ function home(r, msgId, news = '') {
   if (r.event >= 0 && r.event !== null && r.event !== undefined) {
     keys.unshift([btn('❗ Вас ждут у ворот', 'event')]);
   }
+  if (r.daily !== today()) keys.unshift([btn('🎁 Награда дня', 'daily')]);
   const task = quest ? `\n\n📜 Управляющий: ${quest[0]} (награда 300💰)` : '';
   const job = r.job ? `\n\n🔨 ${r.job.title}: ещё ${Math.max(1, Math.ceil((r.job.end - Date.now()) / 1000))} сек` : '';
   return show(r._id, msgId,
-    `${news}${r.crest} <b>Дом ${esc(r.house)}</b>\n<i>«${esc(r.motto)}»</i>\n\n🏰 ${CASTLES[r.castle - 1]} «${r.holding}»\n${SEASONS[season()]}\n🗺️ ${region}, сюзерен: ${lord}\n👥 ${r.pop} (свободны ${freePeople(r)})\n\n${stock.join('\n')}\nСклад: до ${cap(r)}\n⚔️ Воинов: ${r.army || 0}${job}${task}`,
+    `${news}${r.crest} <b>Дом ${esc(r.house)}</b>\n<i>«${esc(r.motto)}»</i>\n\n🏰 ${CASTLES[r.castle - 1]} «${r.holding}»\n${SEASONS[season()]}\n🗺️ ${region}, сюзерен: ${lord}\n👥 ${r.pop} (свободны ${freePeople(r)})\n\n${stock.join('\n')}\nСклад: до ${cap(r)}\n⚔️ Воинов: ${r.army || 0}${r.bandits ? `\n🥷 Разбойники у ваших земель: ${r.bandits} (грабят часть дохода)` : ''}${job}${task}`,
     keys, 'castle');
 }
 
@@ -618,6 +641,7 @@ async function onButton(id, msgId, data) {
   }
 
   r.activeAt = Date.now();
+  r.warnedAt = null;
   if (r.letterTo || r.supportMode) {
     r.letterTo = null;
     r.supportMode = false;
@@ -707,6 +731,22 @@ async function onButton(id, msgId, data) {
   }
 
   const news = await update(r);
+  if (cmd === 'top') {
+    const top = await Realm.find({ step: 'done', banned: { $ne: true } }).sort({ castle: -1, pop: -1 }).limit(10);
+    const lines = top.map((p, i) => `${i + 1}. ${p.crest} <b>${esc(p.house)}</b>: ${CASTLES[p.castle - 1]}, 👥 ${p.pop}`);
+    return show(id, msgId, `🏆 <b>Великие дома</b>\n\n${lines.join('\n')}`, [back]);
+  }
+  if (cmd === 'daily') {
+    const day = today();
+    if (r.daily === day) return 'Сегодня награда уже получена';
+    r.streak = r.daily === day - 1 ? Math.min(7, (r.streak || 0) + 1) : 1;
+    r.daily = day;
+    const n = 100 * r.streak;
+    change(r, { gold: n, food: n });
+    await r.save();
+    await home(r, msgId);
+    return `День ${r.streak}: +${n}💰 +${n}🌾`;
+  }
   if (['support', 'land', 'world', 'market', 'sell', 'buy', 'near', 'lord', 'gift', 'write', 'war', 'work'].includes(cmd)) {
     return extra(r, msgId, cmd, a, b);
   }
@@ -736,8 +776,9 @@ async function onButton(id, msgId, data) {
       const wait = Math.ceil(((r.raidAt || 0) - Date.now()) / 1000);
       if (wait > 0) return `Воины отдыхают ещё ${wait} сек`;
       if (!(r.army >= 10)) return 'Нужно хотя бы 10 воинов';
-      const win = Math.random() < Math.min(0.9, 0.4 + r.army / 100);
+      const win = Math.random() < Math.max(0.1, Math.min(0.9, 0.4 + (r.army - (r.bandits || 0) / 2) / 100));
       const lost = Math.ceil(r.army * (win ? 0.05 : 0.25));
+      if (win) r.bandits = Math.max(0, (r.bandits || 0) - r.army);
       r.army -= lost;
       r.raidAt = Date.now() + 60000;
       if (win) change(r, { gold: 250, wood: 150, stone: 150 });
@@ -856,6 +897,7 @@ async function onMessage(m) {
 
   if (r) {
     r.activeAt = Date.now();
+    r.warnedAt = null;
     await r.save();
   }
 
@@ -935,6 +977,32 @@ setInterval(async () => {
 }, 10000);
 
 const queues = new Map();
+
+// --- ЗАБРОШЕННЫЕ ДОМА ---
+// Удаление только после предупреждения, отправленного не меньше суток назад.
+async function sweep() {
+  const list = await Realm.find(
+    { step: 'done', banned: { $ne: true }, _id: { $ne: ADMIN_ID }, activeAt: { $lte: Date.now() - (DAYS_AWAY - 1) * DAY } },
+    { _id: 1 }
+  );
+  for (const { _id } of list) {
+    await inQueue(_id, async () => {
+      const r = await Realm.findById(_id);
+      const now = Date.now();
+      if (!r || r.activeAt > now - (DAYS_AWAY - 1) * DAY) return;
+      if (!r.warnedAt) {
+        r.warnedAt = now;
+        await r.save();
+        await tell(_id, '🥷 <b>Разбойники у ворот!</b>\nВы давно не появлялись. Зайдите в течение суток, иначе владение разграбят и придётся начинать заново.', [[btn('🏰 В замок', 'home')]]);
+      } else if (r.warnedAt <= now - DAY && r.activeAt <= now - DAYS_AWAY * DAY) {
+        await Realm.findByIdAndDelete(_id);
+        await Lot.deleteMany({ seller: _id });
+        await tell(_id, `🔥 <b>Дом ${esc(r.house)} пал.</b>\nРазбойники разграбили владение. Чтобы начать заново, напишите /start`);
+      }
+    }).catch((e) => console.log('Ошибка очистки:', e.message));
+  }
+}
+const runSweep = () => sweep().catch((e) => console.log('Ошибка очистки:', e.message));
 function inQueue(id, task) {
   const run = (queues.get(id) || Promise.resolve()).then(task);
   queues.set(id, run.catch(() => {}));
@@ -964,6 +1032,8 @@ mongoose.connect(MONGO_URI)
     for (const w of await Work.find()) works.set(w._id, w.level);
     await bot.startPolling();
     console.log('🔥 Бот запущен!');
+    runSweep();
+    setInterval(runSweep, 3600000);
   })
   .catch((e) => {
     console.error('❌ Не удалось запустить:', e.message);
