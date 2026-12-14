@@ -178,7 +178,7 @@ async function update(r) {
   const before = { ...r.toObject() }, wasBandits = r.bandits || 0, away = Date.now() - r.last, news = [];
   if (r.job && r.job.end <= Date.now()) {
     produce(r, r.job.end);
-    news.push(`✅ Достроено: ${r.job.title}`);
+    news.push(`✅ Мастера закончили работу: ${r.job.title}`);
     finish(r);
   }
   produce(r, Date.now());
@@ -186,22 +186,22 @@ async function update(r) {
     r.event = Math.floor(Math.random() * EVENTS.length);
   }
   if ((r.bandits || 0) > wasBandits) {
-    news.push(`🥷 Голод! Воины ушли в разбойники: ${r.bandits - wasBandits}`);
+    news.push(`🥷 Голодные воины бросили знамя и ушли в леса: ${r.bandits - wasBandits}. Вчерашние защитники теперь грабят ваших людей`);
   }
   const q = QUESTS[r.quest || 0];
   if (q && q[1](r)) {
     r.gold += 300;
     r.quest = (r.quest || 0) + 1;
-    news.push(`🎖️ Поручение выполнено: ${q[0]}, +300💰`);
+    news.push(`🎖️ Ваша воля исполнена: ${q[0]}. +300💰`);
   }
   if (away > 600000) {
     const got = Object.keys(RES).map((k) => `${r[k] >= before[k] ? '+' : ''}${r[k] - before[k]}${RES[k]}`);
-    news.push(`📦 Запасы: ${got.join(' ')}`);
-    if (!r.food) news.push('⚠️ Еда кончилась! Нужна хлебная деревня.');
+    news.push(`📦 В амбарах и казне: ${got.join(' ')}`);
+    if (!r.food) news.push('⚠️ Амбары пусты! Людям нужен хлеб: поля, мельница или хлебная деревня.');
   }
   r.activeAt = Date.now();
   await r.save();
-  return news.length ? `<b>📜 Пока вас не было</b>\n${news.join('\n')}\n\n` : '';
+  return news.length ? `<b>📜 Управляющий встречает вас с донесением</b>\n${news.join('\n')}\n\n` : '';
 }
 
 // --- ЧТО МОЖНО СТРОИТЬ ---
@@ -271,29 +271,29 @@ function plan(r, type, i) {
 
 // --- СОБЫТИЯ И ПОРУЧЕНИЯ ---
 const EVENTS = [
-  ['У ворот беженцы. Просят приюта.', ['Принять', { pop: 60, food: -200 }, 'Рук стало больше.'], ['Прогнать', { pop: -20 }, 'Часть крестьян ушла, не одобрив этого.']],
-  ['Купец предлагает камень по дешёвке.', ['Купить за 150💰', { gold: -150, stone: 300 }, 'Камень на складе.'], ['Отказаться', {}, 'Купец уехал.']],
-  ['Сюзерен просит зерно для своих людей.', ['Отдать', { food: -300, gold: 350 }, 'Сюзерен щедро отблагодарил.'], ['Отказать', { gold: -100 }, 'Пришлось платить пошлину.']],
-  ['Крестьяне хотят устроить праздник урожая.', ['Оплатить', { gold: -200, pop: 40 }, 'Слух о празднике привлёк новых людей.'], ['Не время', {}, 'Крестьяне разошлись.']],
-  ['Егеря нашли поваленный бурей лес.', ['Вывезти', { wood: 300, food: -100 }, 'Дрова и брёвна ваши.'], ['Оставить', {}, 'Лес так и гниёт.']],
-  ['Странствующий лекарь просит плату за помощь деревне.', ['Заплатить', { gold: -150, pop: 30 }, 'Больные поправились.'], ['Прогнать', { pop: -30 }, 'Хворь унесла людей.']],
-  ['Кузнец предлагает вооружить крестьян.', ['Заплатить 200💰', { gold: -200, army: 10 }, 'В дружине 10 новых воинов.'], ['Отказаться', {}, 'Кузнец ушёл к соседям.']],
-  ['В амбаре завелись крысы.', ['Нанять крысолова', { gold: -100 }, 'Зерно спасено.'], ['Само пройдёт', { food: -250 }, 'Крысы попировали.']],
-  ['Рудознатцы нашли жилу в холмах.', ['Разработать', { wood: -200, gold: 400 }, 'Жила оказалась богатой.'], ['Не рисковать', {}, 'Холмы хранят свою тайну.']],
-  ['Бродячий певец просит стол и кров.', ['Накормить', { food: -100, pop: 15 }, 'Его песни о вашем доме манят людей.'], ['Прогнать', {}, 'Он сложил о вас обидную песню.']]
+  ['У ворот семьи с детьми: их деревню сожгли. Старик на коленях просит у вас крова.', ['Принять', { pop: 60, food: -200 }, 'Ворота открылись. Эти люди не забудут, кто дал им дом.'], ['Прогнать', { pop: -20 }, 'Ворота остались закрыты. Часть крестьян ушла: лорд, что гонит сирот, им не по сердцу.']],
+  ['Заезжий купец кланяется: «Камень с дальних копей, ваша милость. Такой цены больше не будет».', ['Купить за 150💰', { gold: -150, stone: 300 }, 'Телеги с камнем въезжают во двор. Стены станут крепче.'], ['Отказаться', {}, 'Купец пожал плечами и повёл обоз к соседям.']],
+  ['Гонец с печатью сюзерена: в его землях неурожай, он ждёт от вас зерна.', ['Отдать', { food: -300, gold: 350 }, 'Сюзерен помнит верных. Гонец привёз ларец с золотом.'], ['Отказать', { gold: -100 }, 'Ваше зерно осталось в амбарах, но сюзерен обложил вас пошлиной.']],
+  ['Староста мнёт шапку: «Люди устали, ваша милость. Дозвольте праздник урожая».', ['Оплатить', { gold: -200, pop: 40 }, 'До утра гремят песни за здоровье вашего дома. Слух о щедром лорде привёл новых людей.'], ['Не время', {}, 'Крестьяне молча разошлись по домам.']],
+  ['Егерь докладывает: буря повалила целую рощу. Дерево пропадёт, если не вывезти.', ['Вывезти', { wood: 300, food: -100 }, 'Лесорубы вернулись с гружёными подводами.'], ['Оставить', {}, 'Поваленный лес достался мху и жукам.']],
+  ['В деревне хворь. Странствующий лекарь берётся помочь, но не даром.', ['Заплатить', { gold: -150, pop: 30 }, 'Жар спал. Матери благословляют ваше имя.'], ['Прогнать', { pop: -30 }, 'На деревенском погосте прибавилось свежих могил.']],
+  ['Кузнец кладёт на стол копьё: «Дайте серебра, и ваши люди смогут защитить свои дома».', ['Заплатить 200💰', { gold: -200, army: 10 }, 'Десять крестьян взяли копья и присягнули вашему знамени.'], ['Отказаться', {}, 'Кузнец увёз свои копья к соседям. Как бы они не вернулись.']],
+  ['Ключник бледен: в амбаре крысы, а впереди долгие холода.', ['Нанять крысолова', { gold: -100 }, 'Крысолов сделал своё дело. Зимой людям будет что есть.'], ['Само пройдёт', { food: -250 }, 'Крысы пировали всю ночь. Это был хлеб ваших людей.']],
+  ['Рудознатец высыпает перед вами блестящие камни: в холмах есть жила.', ['Разработать', { wood: -200, gold: 400 }, 'Жила богата! Казна пополнилась.'], ['Не рисковать', {}, 'Вы велели не тревожить холмы.']],
+  ['Промокший певец просит место у вашего очага.', ['Накормить', { food: -100, pop: 15 }, 'Его песни о вашем доме разнеслись по дорогам, и люди потянулись к вам.'], ['Прогнать', {}, 'Теперь во всех трактирах поют о вашей скупости.']]
 ];
 
 const QUESTS = [
-  ['Постройте новые дома', (r) => r.houses >= 1],
-  ['Наберите 10 воинов', (r) => r.army >= 10],
-  ['Постройте мельницу', (r) => r.mill >= 1],
-  ['Улучшите замок', (r) => r.castle >= 2],
-  ['Откройте ярмарку', (r) => r.fair >= 1],
-  ['Соберите дружину в 50 воинов', (r) => r.army >= 50],
-  ['Возведите ступень «Замок»', (r) => r.castle >= 3],
-  ['Освойте 3 участка земли', (r) => landCount(r) >= 3],
-  ['Помогите общей стройке края', (r) => r.given >= 1],
-  ['Соберите 100 воинов', (r) => r.army >= 100]
+  ['Людям тесно. Постройте новые дома', (r) => r.houses >= 1],
+  ['Дороги неспокойны. Наберите 10 воинов', (r) => r.army >= 10],
+  ['Зерно мелют вручную. Постройте мельницу', (r) => r.mill >= 1],
+  ['Стены обветшали. Улучшите замок', (r) => r.castle >= 2],
+  ['Купцы объезжают нас стороной. Откройте ярмарку', (r) => r.fair >= 1],
+  ['Соседи точат мечи. Соберите 50 воинов', (r) => r.army >= 50],
+  ['Дому нужна твердыня. Возведите ступень «Замок»', (r) => r.castle >= 3],
+  ['Земля ждёт рук. Освойте 3 участка', (r) => landCount(r) >= 3],
+  ['Край строится сообща. Помогите общей стройке', (r) => r.given >= 1],
+  ['О вас должны говорить. Соберите 100 воинов', (r) => r.army >= 100]
 ];
 
 const later = (id, fn) => inQueue(id, async () => {
@@ -325,12 +325,12 @@ async function extra(r, msgId, cmd, a, b) {
       r.land = { ...r.land, [a]: (r.land?.[a] || 0) + 1 };
       await r.save();
     }
-    return show(id, msgId, `🌾 <b>Земли</b> ${landCount(r)}/${r.castle * 2}\n\n${Object.entries(LAND).map(([k, n]) => `${n}: ${r.land?.[k] || 0} (+15${RES[k]}/мин каждый)`).join('\n')}\n\nНовый участок: ${200 * (landCount(r) + 1)}💰, 20 людей`,
+    return show(id, msgId, `🌾 <b>Ваши угодья</b> ${landCount(r)}/${r.castle * 2}\nКаждый клочок земли может накормить или обогатить дом.\n\n${Object.entries(LAND).map(([k, n]) => `${n}: ${r.land?.[k] || 0} (+15${RES[k]}/мин каждый)`).join('\n')}\n\nНовый участок: ${200 * (landCount(r) + 1)}💰, 20 людей`,
       [Object.entries(LAND).map(([k, n]) => btn(`➕ ${n}`, `land:${k}`)), back], 'land');
   }
 
   if (cmd === 'world') {
-    return show(id, msgId, '🤝 <b>Мир</b>', [[btn('🛒 Рынок', 'market'), btn('✉️ Соседи', 'near')], [btn('🌉 Общая стройка', 'work')], back], 'near');
+    return show(id, msgId, '🤝 <b>Дела за стенами</b>\nТорг, письма соседям и общий труд на благо края.', [[btn('🛒 Рынок', 'market'), btn('✉️ Соседи', 'near')], [btn('🌉 Общая стройка', 'work')], back], 'near');
   }
 
   if (cmd === 'sell') {
@@ -368,7 +368,7 @@ async function extra(r, msgId, cmd, a, b) {
     const mine = await Lot.find({ seller: id }).sort({ _id: -1 });
     const others = await Lot.find({ seller: { $ne: id } }).sort({ _id: -1 }).limit(8);
     const lots = [...mine, ...others];
-    return show(id, msgId, `🛒 <b>Рынок</b>\n${lots.length ? 'Нажмите, чтобы купить. Свой лот снимается.' : 'Пока пусто.'}\nУ вас ${r.gold}💰`,
+    return show(id, msgId, `🛒 <b>Торговая площадь</b>\n${lots.length ? 'Нажмите, чтобы купить. Свой лот снимается.' : 'Пока пусто.'}\nУ вас ${r.gold}💰`,
       [...lots.map((l) => [btn(`${l.seller === id ? '↩️ Снять' : '🛍️'} ${l.amount}${RES[l.res]} за ${l.price}💰`, `buy:${l._id}`)]), [btn('📤 Продать', 'sell')], back], 'market');
   }
 
@@ -377,7 +377,7 @@ async function extra(r, msgId, cmd, a, b) {
       { $match: { step: 'done', banned: { $ne: true }, region: r.region, _id: { $ne: id } } },
       { $sample: { size: 8 } }
     ]);
-    return show(id, msgId, list.length ? '✉️ <b>Лорды вашего края</b>' : 'В вашем крае пока нет соседей. Позовите друга!',
+    return show(id, msgId, list.length ? '✉️ <b>Знамёна соседей</b>\nС кем говорить будете?' : 'Вокруг лишь пустые земли. Позовите друга стать соседом!',
       [...list.map((o) => [btn(`${o.crest} ${o.house}`, `lord:${o._id}`)]), back], 'near');
   }
 
@@ -387,19 +387,19 @@ async function extra(r, msgId, cmd, a, b) {
     if (cmd === 'write') {
       r.letterTo = o._id;
       await r.save();
-      return show(id, msgId, 'Напишите письмо одним сообщением.', [back]);
+      return show(id, msgId, '🪶 Писарь готов. Продиктуйте письмо одним сообщением.', [back]);
     }
     if (cmd === 'gift') {
       if (!RES[b] || r[b] < 100) return 'Не хватает';
       r[b] -= 100;
       await r.save();
       later(o._id, (x) => { x[b] += 100; });
-      tell(o._id, `🎁 ${me} прислал вам 100${RES[b]}`);
-      return 'Дар отправлен';
+      tell(o._id, `🎁 К воротам прибыл обоз: ${me} шлёт вам 100${RES[b]}`);
+      return 'Обоз с дарами выехал из ворот';
     }
     if (cmd === 'war') {
       if (!(r.army >= 20)) return 'Для похода нужно 20 воинов';
-      if (r.warAt > Date.now()) return 'Войско ещё отдыхает';
+      if (r.warAt > Date.now()) return 'Войско ещё не оправилось от похода';
       if (o.shield > Date.now()) return 'Этот дом пока под защитой сюзерена';
       const def = o.army || 0;
       const win = Math.random() < r.army / (r.army + def + 10);
@@ -414,8 +414,8 @@ async function extra(r, msgId, cmd, a, b) {
         for (const k in loot) x[k] = Math.max(0, x[k] - loot[k]);
         if (win) x.army = Math.floor((x.army || 0) * 0.9);
       });
-      tell(o._id, win ? `⚔️ ${me} разграбил часть ваших запасов!` : `🛡️ Вы отбили набег. Нападал ${me}`);
-      return win ? `Победа! Добыча: ${price(loot)}` : 'Поражение';
+      tell(o._id, win ? `🔥 <b>Набат!</b> ${me} прорвался к амбарам и увёз часть добра ваших людей.` : `🛡️ <b>Стены выстояли!</b> ${me} отступил ни с чем.`);
+      return win ? `Ваше знамя победило! Добыча: ${price(loot)}` : 'Штурм отбит. Не все вернулись домой';
     }
     return show(id, msgId, `${o.crest} <b>Дом ${esc(o.house)}</b>\n<i>«${esc(o.motto)}»</i>\n${CASTLES[o.castle - 1]} «${o.holding}»`,
       [[btn('✉️ Письмо', `write:${o._id}`), btn('⚔️ Поход', `war:${o._id}`)], ['food', 'wood', 'gold'].map((k) => btn(`🎁 100${RES[k]}`, `gift:${o._id}:${k}`)), back], 'near');
@@ -437,7 +437,7 @@ async function extra(r, msgId, cmd, a, b) {
       }
     }
     works.set(r.region, w.level);
-    return show(id, msgId, `🌉 <b>Общая стройка края</b>\nУровень ${w.level}: всем лордам +${w.level * 15}💰/мин\nСобрано ${w.wood} из ${1000 * (w.level + 1)} дерева и камня`,
+    return show(id, msgId, `🌉 <b>Великая стройка края</b>\nДома трудятся сообща.\nУровень ${w.level}: всем лордам +${w.level * 15}💰/мин\nСобрано ${w.wood} из ${1000 * (w.level + 1)} дерева и камня`,
       [[btn('Внести 100🪵 100🪨', 'work:give')], back], 'work');
   }
 }
@@ -467,17 +467,22 @@ function home(r, msgId, news = '') {
     keys.unshift([btn('❗ Вас ждут у ворот', 'event')]);
   }
   if (r.daily !== today()) keys.unshift([btn('🎁 Награда дня', 'daily')]);
-  const task = quest ? `\n\n📜 Управляющий: ${quest[0]} (награда 300💰)` : '';
-  const job = r.job ? `\n\n🔨 ${r.job.title}: ещё ${Math.max(1, Math.ceil((r.job.end - Date.now()) / 1000))} сек` : '';
+  const task = quest ? `\n\n📜 ${quest[0]} (награда 300💰)` : '';
+  const job = r.job ? `\n\n🔨 Мастера трудятся: ${r.job.title}, ещё ${Math.max(1, Math.ceil((r.job.end - Date.now()) / 1000))} сек` : '';
+  const mood = !r.food ? '«Амбары пусты, ваша милость. Дети плачут от голода».'
+    : g.food < 0 ? '«Зерно тает. Если не вмешаться, придёт голод».'
+    : r.bandits ? '«Разбойники грабят дороги. Люди боятся выходить в поле».'
+    : season() === 3 ? '«Зима сурова, но пока в очагах есть огонь».'
+    : '«В ваших землях спокойно. Люди трудятся и славят дом».';
   return show(r._id, msgId,
-    `${news}${r.crest} <b>Дом ${esc(r.house)}</b>\n<i>«${esc(r.motto)}»</i>\n\n🏰 ${CASTLES[r.castle - 1]} «${r.holding}»\n${SEASONS[season()]}\n🗺️ ${region}, сюзерен: ${lord}\n👥 ${r.pop} (свободны ${freePeople(r)})\n\n${stock.join('\n')}\nСклад: до ${cap(r)}\n⚔️ Воинов: ${r.army || 0}${r.bandits ? `\n🥷 Разбойники у ваших земель: ${r.bandits} (грабят часть дохода)` : ''}${job}${task}`,
+    `${news}${r.crest} <b>Дом ${esc(r.house)}</b>\n<i>«${esc(r.motto)}»</i>\n\n🏰 ${CASTLES[r.castle - 1]} «${r.holding}»\n${SEASONS[season()]}\n🕯️ <i>${mood}</i>\n🗺️ ${region}, сюзерен: ${lord}\n👥 Подданных: ${r.pop} (без дела ${freePeople(r)})\n\n${stock.join('\n')}\nАмбары и склады: до ${cap(r)}\n⚔️ Под знаменем: ${r.army || 0}${r.bandits ? `\n🥷 Разбойников в округе: ${r.bandits} (грабят часть дохода)` : ''}${job}${task}`,
     keys, 'castle');
 }
 
 function buildScreen(r, msgId) {
   const list = ['castle', 'houses', 'store', 'mill', 'fair'].map((t) => [t, plan(r, t)]).filter(([, p]) => p);
   return show(r._id, msgId,
-    `🏰 <b>Стройка</b> (по одной за раз)\n\n${list.map(([, p]) => `${p.title}: ${price(p.cost)}, ${p.min * 20} сек`).join('\n')}`,
+    `🏰 <b>Совет мастеров</b>\nЧто повелите возвести? Рук хватает лишь на одну стройку.\n\n${list.map(([, p]) => `${p.title}: ${price(p.cost)}, ${p.min * 20} сек`).join('\n')}`,
     [...list.map(([t, p]) => [btn(p.title, `b:${t}`)]), back], 'castle');
 }
 
@@ -488,18 +493,18 @@ function villageScreen(r, msgId) {
   });
   const keys = r.villages.map((v, i) => [btn(`⬆️ ${v.name}`, `b:village:${i}`), btn('🔁 Занятие', `spec:${i}`)]);
   if (r.villages.length < 3) keys.push([btn('➕ Новая деревня', 'b:new')]);
-  return show(r._id, msgId, `🏘️ <b>Деревни</b>\n\n${lines.join('\n\n')}`, [...keys, back], 'village');
+  return show(r._id, msgId, `🏘️ <b>Ваши деревни</b>\nЗдесь живут те, кто кормит ваш дом.\n\n${lines.join('\n\n')}`, [...keys, back], 'village');
 }
 
 // --- СОЗДАНИЕ ДОМА ---
 function ask(r, msgId) {
-  if (r.step === 'name') return show(r._id, null, '👑 Как называется ваш дом? Напишите одно название.');
-  if (r.step === 'motto') return show(r._id, null, 'Теперь напишите девиз дома.');
+  if (r.step === 'name') return show(r._id, null, '👑 Старый лорд умер, не оставив наследника. Люди у ворот ждут нового господина.\n\nНазовите свой дом, ваша милость (одно название).');
+  if (r.step === 'motto') return show(r._id, null, '📜 Летописец обмакнул перо: «Какие слова начертать на вашем знамени?»\n\nНапишите девиз дома.');
   if (r.step === 'crest') {
-    return show(r._id, null, 'Выберите герб:',
+    return show(r._id, null, '🛡️ Швеи ждут: какой знак вышить на знамени?',
       [CRESTS.slice(0, 4), CRESTS.slice(4)].map((row) => row.map((c) => btn(c, `crest:${c}`))));
   }
-  return show(r._id, msgId, 'Выберите край. Значком отмечено, чем он богат.',
+  return show(r._id, msgId, '🗺️ Перед вами карта. Где встанет ваш дом? Значок показывает, чем богата земля.',
     REGIONS.map((x, i) => [btn(`${x.name} ${RES[x.resource]}`, `region:${i}`)]));
 }
 
@@ -734,7 +739,7 @@ async function onButton(id, msgId, data) {
   if (cmd === 'top') {
     const top = await Realm.find({ step: 'done', banned: { $ne: true } }).sort({ castle: -1, pop: -1 }).limit(10);
     const lines = top.map((p, i) => `${i + 1}. ${p.crest} <b>${esc(p.house)}</b>: ${CASTLES[p.castle - 1]}, 👥 ${p.pop}`);
-    return show(id, msgId, `🏆 <b>Великие дома</b>\n\n${lines.join('\n')}`, [back]);
+    return show(id, msgId, `🏆 <b>Великие дома</b>\nЧьи знамёна выше всех?\n\n${lines.join('\n')}`, [back]);
   }
   if (cmd === 'daily') {
     const day = today();
@@ -745,7 +750,7 @@ async function onButton(id, msgId, data) {
     change(r, { gold: n, food: n });
     await r.save();
     await home(r, msgId);
-    return `День ${r.streak}: +${n}💰 +${n}🌾`;
+    return `Подданные принесли дань, день ${r.streak}: +${n}💰 +${n}🌾`;
   }
   if (['support', 'land', 'world', 'market', 'sell', 'buy', 'near', 'lord', 'gift', 'write', 'war', 'work'].includes(cmd)) {
     return extra(r, msgId, cmd, a, b);
@@ -774,18 +779,18 @@ async function onButton(id, msgId, data) {
     }
     if (cmd === 'raid') {
       const wait = Math.ceil(((r.raidAt || 0) - Date.now()) / 1000);
-      if (wait > 0) return `Воины отдыхают ещё ${wait} сек`;
-      if (!(r.army >= 10)) return 'Нужно хотя бы 10 воинов';
+      if (wait > 0) return `Воины перевязывают раны, ещё ${wait} сек`;
+      if (!(r.army >= 10)) return 'Нельзя слать людей на смерть: нужно хотя бы 10 воинов';
       const win = Math.random() < Math.max(0.1, Math.min(0.9, 0.4 + (r.army - (r.bandits || 0) / 2) / 100));
       const lost = Math.ceil(r.army * (win ? 0.05 : 0.25));
       if (win) r.bandits = Math.max(0, (r.bandits || 0) - r.army);
       r.army -= lost;
       r.raidAt = Date.now() + 60000;
       if (win) change(r, { gold: 250, wood: 150, stone: 150 });
-      note = win ? `Разбойники разбиты! +250💰 +150🪵 +150🪨. Потери: ${lost}` : `Поражение. Потери: ${lost}`;
+      note = win ? `Дороги снова безопасны! +250💰 +150🪵 +150🪨. Потери: ${lost}` : `Разбойники взяли верх. Не вернулись домой: ${lost}`;
     }
     await r.save();
-    await show(id, msgId, `⚔️ <b>Дружина</b>: ${r.army || 0} воинов\n\nНабор 10 воинов: 150💰 100🌾. Воины едят, но ходят на разбойников за добычей. Чем их больше, тем вернее победа.`,
+    await show(id, msgId, `⚔️ <b>Ваша дружина</b>: ${r.army || 0} мечей\n\nОни присягнули защищать ваших людей, но верность держится на хлебе.\nНабрать 10 воинов: 150💰 100🌾. Чем больше войско, тем вернее победа над разбойниками.`,
       [[btn('➕ Набрать 10', 'hire'), btn('🗡️ На разбойников', 'raid')], back], 'battle');
     return note;
   }
@@ -793,7 +798,7 @@ async function onButton(id, msgId, data) {
   if (cmd === 'villages') return villageScreen(r, msgId);
 
   if (cmd === 'spec' && r.villages[a]) {
-    return show(id, msgId, `Чем займётся ${r.villages[a].name}? Смена стоит 300💰.`,
+    return show(id, msgId, `Староста деревни ${r.villages[a].name} ждёт приказа: чем заняться людям? Перемены стоят 300💰.`,
       [...Object.entries(SPECS).map(([k, s]) => [btn(s[0], `set:${a}:${k}`)]), back]);
   }
   if (cmd === 'set' && r.villages[a] && SPECS[b]) {
@@ -805,7 +810,7 @@ async function onButton(id, msgId, data) {
     return villageScreen(r, msgId);
   }
   if (cmd === 'b') {
-    if (r.job) return 'Строители заняты, дождитесь конца стройки';
+    if (r.job) return 'Мастера ещё не закончили прошлую работу';
     const p = plan(r, a, Number(b));
     if (!p) return 'Это пока нельзя построить';
     if (p.block) return p.block;
@@ -934,8 +939,8 @@ async function onMessage(m) {
     const to = r.letterTo;
     r.letterTo = null;
     await r.save();
-    await tell(to, `✉️ <b>Письмо от дома ${esc(r.house)}</b>\n${esc(text.slice(0, 500))}`);
-    return bot.sendMessage(id, 'Гонец отправлен.', { reply_markup: { inline_keyboard: [back] } });
+    await tell(to, `✉️ <b>Ворон принёс письмо от дома ${esc(r.house)}</b>\n${esc(text.slice(0, 500))}`);
+    return bot.sendMessage(id, '🐦 Ворон взмыл в небо.', { reply_markup: { inline_keyboard: [back] } });
   }
 
   if (!r || (r.step !== 'name' && r.step !== 'motto')) return;
@@ -968,7 +973,7 @@ setInterval(async () => {
         finish(r);
         produce(r, Date.now());
         await r.save();
-        await tell(r._id, `✅ <b>Достроено:</b> ${title}`, [[btn('🏰 В замок', 'home')]]);
+        await tell(r._id, `🔔 <b>Ваша милость, работа окончена!</b>\n${title}`, [[btn('🏰 В замок', 'home')]]);
       }).catch(() => {});
     }
   } catch (e) {
@@ -993,11 +998,11 @@ async function sweep() {
       if (!r.warnedAt) {
         r.warnedAt = now;
         await r.save();
-        await tell(_id, '🥷 <b>Разбойники у ворот!</b>\nВы давно не появлялись. Зайдите в течение суток, иначе владение разграбят и придётся начинать заново.', [[btn('🏰 В замок', 'home')]]);
+        await tell(_id, '🥷 <b>Ваша милость, вернитесь!</b>\nЛюди шепчутся, что лорд их бросил, а разбойники уже жгут костры у стен. Зайдите в течение суток, иначе владение разграбят и придётся начинать заново.', [[btn('🏰 В замок', 'home')]]);
       } else if (r.warnedAt <= now - DAY && r.activeAt <= now - DAYS_AWAY * DAY) {
         await Realm.findByIdAndDelete(_id);
         await Lot.deleteMany({ seller: _id });
-        await tell(_id, `🔥 <b>Дом ${esc(r.house)} пал.</b>\nРазбойники разграбили владение. Чтобы начать заново, напишите /start`);
+        await tell(_id, `🔥 <b>Дом ${esc(r.house)} пал.</b>\nБез господина стены не устояли: деревни сожжены, люди рассеялись. Чтобы основать новый дом, напишите /start`);
       }
     }).catch((e) => console.log('Ошибка очистки:', e.message));
   }
