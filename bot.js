@@ -55,6 +55,10 @@ const Realm = mongoose.model('Realm', new mongoose.Schema({
   walls: Number,
   union: String,
   naming: Boolean,
+  gemDay: Number,
+  gemCount: Number,
+  feastDay: Number,
+  shieldDay: Number,
   daily: Number,
   streak: Number
 }, { minimize: false }));
@@ -185,6 +189,93 @@ async function allyScreen(r, msgId, action, arg, res) {
     [...help, [btn('🚪 Покинуть союз', 'ally:leave')], back], 'union');
 }
 
+// Кошелёк хранится отдельно: алмазы и покупки не пропадают при гибели дома
+const Wallet = mongoose.model('Wallet', new mongoose.Schema({ _id: Number, gems: Number, title: String, owned: [String] }));
+const Payment = mongoose.model('Payment', new mongoose.Schema({ _id: String, user: Number, stars: Number, gems: Number, refunded: Boolean, at: Number }));
+
+const PACKS = { p1: { stars: 50, gems: 50 }, p2: { stars: 200, gems: 220 }, p3: { stars: 500, gems: 600 } };
+const ROYAL_CRESTS = ['🐉', '🦁', '🔥', '👑'];
+const TITLES = ['Мудрый', 'Грозный', 'Щедрый'];
+const wallet = (id) => Wallet.findOneAndUpdate({ _id: id }, { $setOnInsert: { gems: 0, owned: [] } }, { upsert: true, new: true });
+const earn = (id, n) => Wallet.updateOne({ _id: id }, { $inc: { gems: n } }, { upsert: true });
+const spend = (id, n) => Wallet.findOneAndUpdate({ _id: id, gems: { $gte: n } }, { $inc: { gems: -n } }, { new: true });
+const speedCost = (r) => Math.max(1, Math.ceil((r.job.end - Date.now()) / 30000));
+const speedBtn = (r) => [btn(`⚡ Ускорить за ${speedCost(r)}💎`, 'shop:speed')];
+
+async function shop(r, msgId, action, arg) {
+  const id = r._id, w = await wallet(id), day = today();
+  const poor = 'Не хватает алмазов';
+
+  if (action === 'buy' && PACKS[arg]) {
+    const p = PACKS[arg];
+    await bot._request('sendInvoice', { form: {
+      chat_id: id, title: `${p.gems} алмазов`, description: 'Алмазы для ускорения строек и украшения вашего дома.',
+      payload: arg, currency: 'XTR', prices: JSON.stringify([{ label: `${p.gems} 💎`, amount: p.stars }])
+    } });
+    return;
+  }
+  if (action === 'speed') {
+    if (!r.job) return 'Сейчас нечего ускорять';
+    if (!await spend(id, speedCost(r))) return poor;
+    const title = r.job.title;
+    produce(r, Date.now());
+    finish(r);
+    await r.save();
+    return home(r, msgId, `⚡ Мастера закончили раньше срока: ${title}\n\n`, 'done', 'party');
+  }
+  if (action === 'crest' || action === 'title') {
+    const list = action === 'crest' ? ROYAL_CRESTS : TITLES, item = list[arg];
+    if (!item) return;
+    if (!w.owned.includes(item)) {
+      if (!await spend(id, action === 'crest' ? 40 : 30)) return poor;
+      await Wallet.updateOne({ _id: id }, { $addToSet: { owned: item } });
+    }
+    if (action === 'crest') { r.crest = item; await r.save(); }
+    else await Wallet.updateOne({ _id: id }, { title: item });
+    return home(r, msgId, '✨ Глашатаи разносят весть: ваш дом преобразился!\n\n', undefined, 'party');
+  }
+  if (action === 'feast') {
+    if (r.feastDay === day) return 'Народ ещё помнит сегодняшний пир';
+    if (!await spend(id, 15)) return poor;
+    r.feastDay = day;
+    change(r, { mood: 20 });
+    await r.save();
+    return home(r, msgId, '🍗 Столы ломятся, народ славит ваше имя. Настроение +20\n\n', 'daily', 'party');
+  }
+  if (action === 'shield') {
+    if (r.shieldDay === day) return 'Охранную грамоту можно взять раз в день';
+    if (!await spend(id, 30)) return poor;
+    r.shieldDay = day;
+    r.shield = Math.max(r.shield || 0, Date.now()) + 8 * 3600000;
+    await r.save();
+    return home(r, msgId, '🕊️ Сюзерен взял вас под защиту на 8 часов. Ваш собственный поход её отменит.\n\n', 'gate');
+  }
+  const has = (x, cost) => (w.owned.includes(x) ? x : `${x} ${cost}💎`);
+  return show(id, msgId, `💎 <b>Королевская лавка</b>\nУ вас: ${w.gems}💎\n\nАлмазы можно заслужить: награда дня, поручения и победы над разбойниками. Звёзды лишь ускоряют путь.\n\n⚡ Стройка: 1💎 за каждые 30 сек\n🍗 Пир: настроение +20 (раз в день)\n🕊️ Защита на 8 часов (раз в день)\n👑 Гербы и титулы: навсегда`,
+    [
+      ...(r.job ? [speedBtn(r)] : []),
+      [btn('🍗 Пир 15💎', 'shop:feast'), btn('🕊️ Защита 30💎', 'shop:shield')],
+      ROYAL_CRESTS.map((c, i) => btn(has(c, 40), `shop:crest:${i}`)),
+      TITLES.map((t, i) => btn(has(t, 30), `shop:title:${i}`)),
+      Object.entries(PACKS).map(([k, p]) => btn(`${p.gems}💎 за ${p.stars}⭐`, `shop:buy:${k}`)),
+      back
+    ], 'shop');
+}
+
+async function onPaid(m) {
+  const pay = m.successful_payment, id = m.chat.id, p = PACKS[pay.invoice_payload];
+  if (!p) return console.log('Неизвестный платёж:', pay.telegram_payment_charge_id);
+  try {
+    await Payment.create({ _id: pay.telegram_payment_charge_id, user: id, stars: pay.total_amount, gems: p.gems, at: Date.now() });
+  } catch (e) {
+    if (e.code === 11000) return; // этот платёж уже зачислен
+    throw e;
+  }
+  await earn(id, p.gems);
+  await tell(id, `💎 Казначей принял ваши звёзды: +${p.gems} алмазов. Благодарим за поддержку!`, [[btn('💎 В лавку', 'shop')]], 'daily', 'party');
+  await tell(ADMIN_ID, `⭐ Оплата ${pay.total_amount} звёзд от <code>${id}</code>\nВозврат: <code>/refund ${pay.telegram_payment_charge_id}</code>`);
+}
+
 const works = new Map();
 const SEASON = 3 * 3600000;
 const DAY = 24 * 3600000;
@@ -203,7 +294,7 @@ const price = (c) => Object.entries(c).map(([k, v]) => `${v}${RES[k]}`).join(' '
 // Если своей картинки нет, берётся запасная
 const SPARE = {
   castle1: 'castle', castle2: 'castle', castle3: 'castle', castle4: 'castle', castle5: 'castle',
-  start: 'castle', build: 'castle', done: 'build', work: 'build', tax: 'castle', daily: 'castle',
+  shop: 'market', start: 'castle', build: 'castle', done: 'build', work: 'build', tax: 'castle', daily: 'castle',
   rating: 'castle', support: 'castle', union: 'near', letter: 'near', near: 'gate', warning: 'gate',
   land: 'village', market: 'village', gift: 'market', hunger: 'village', fall: 'hunger',
   win: 'battle', lose: 'battle'
@@ -322,8 +413,9 @@ async function update(r) {
   const q = QUESTS[r.quest || 0];
   if (q && q[1](r)) {
     r.gold += 300;
+    await earn(r._id, 3);
     r.quest = (r.quest || 0) + 1;
-    news.push(`🎖️ Ваша воля исполнена: ${q[0]}. +300💰`);
+    news.push(`🎖️ Ваша воля исполнена: ${q[0]}. +300💰 +3💎`);
   }
   if (away > 600000) {
     const got = Object.keys(RES).map((k) => `${r[k] >= before[k] ? '+' : ''}${r[k] - before[k]}${RES[k]}`);
@@ -596,7 +688,8 @@ function change(r, effects) {
 }
 
 // --- ЭКРАНЫ ---
-function home(r, msgId, news = '', image, effect) {
+async function home(r, msgId, news = '', image, effect) {
+  const w = await wallet(r._id);
   const { name: region, greatHouse: lord } = REGIONS[r.region];
   const g = income(r);
   const stock = Object.keys(RES).map((k) => `${RES[k]} ${r[k]} (${g[k] >= 0 ? '+' : ''}${Math.round(g[k])}/мин)`);
@@ -605,7 +698,7 @@ function home(r, msgId, news = '', image, effect) {
     [btn('🏰 Стройка', 'build'), btn('🏘️ Деревни', 'villages')],
     [btn('⚔️ Дружина', 'army'), btn('🌾 Земли', 'land')],
     [btn('🤝 Мир', 'world'), btn('📜 Указы', 'tax')],
-    [btn('🔄 Обновить', 'home')],
+    [btn('💎 Лавка', 'shop'), btn('🔄 Обновить', 'home')],
     [btn('🏆 Рейтинг', 'top'), btn('🆘 Поддержка', 'support')]
   ];
   if (r._id === ADMIN_ID) {
@@ -615,7 +708,8 @@ function home(r, msgId, news = '', image, effect) {
     keys.unshift([btn('❗ Вас ждут у ворот', 'event')]);
   }
   if (r.daily !== today()) keys.unshift([btn('🎁 Награда дня', 'daily')]);
-  const task = quest ? `\n\n📜 ${quest[0]} (награда 300💰)` : '';
+  if (r.job) keys.unshift(speedBtn(r));
+  const task = quest ? `\n\n📜 ${quest[0]} (награда 300💰 3💎)` : '';
   const job = r.job ? `\n\n🔨 Мастера трудятся: ${r.job.title}, ещё ${Math.max(1, Math.ceil((r.job.end - Date.now()) / 1000))} сек` : '';
   const mood = !r.food ? '«Амбары пусты, ваша милость. Дети плачут от голода».'
     : g.food < 0 ? '«Зерно тает. Если не вмешаться, придёт голод».'
@@ -623,7 +717,7 @@ function home(r, msgId, news = '', image, effect) {
     : season() === 3 ? '«Зима сурова, но пока в очагах есть огонь».'
     : '«В ваших землях спокойно. Люди трудятся и славят дом».';
   return show(r._id, msgId,
-    `${news}${r.crest} <b>Дом ${esc(r.house)}</b>\n<i>«${esc(r.motto)}»</i>\n\n🏰 ${CASTLES[r.castle - 1]} «${r.holding}»\n${SEASONS[season()]}\n🕯️ <i>${mood}</i>\n🗺️ ${region}, сюзерен: ${lord}\n👥 Подданных: ${r.pop} (без дела ${freePeople(r)})\nНарод ${moodText(moodOf(r))} (${Math.round(moodOf(r))}/100)\n🧱 Стены: ${r.walls || 0}/5\n\n${stock.join('\n')}\nАмбары и склады: до ${cap(r)}\n⚔️ Под знаменем: ${r.army || 0}${r.bandits ? `\n🥷 Разбойников в округе: ${r.bandits} (грабят часть дохода)` : ''}${job}${task}`,
+    `${news}${r.crest} <b>Дом ${esc(r.house)}</b>${w.title ? `, ${w.title}` : ''}\n<i>«${esc(r.motto)}»</i>\n💎 Алмазы: ${w.gems}\n\n🏰 ${CASTLES[r.castle - 1]} «${r.holding}»\n${SEASONS[season()]}\n🕯️ <i>${mood}</i>\n🗺️ ${region}, сюзерен: ${lord}\n👥 Подданных: ${r.pop} (без дела ${freePeople(r)})\nНарод ${moodText(moodOf(r))} (${Math.round(moodOf(r))}/100)\n🧱 Стены: ${r.walls || 0}/5\n\n${stock.join('\n')}\nАмбары и склады: до ${cap(r)}\n⚔️ Под знаменем: ${r.army || 0}${r.bandits ? `\n🥷 Разбойников в округе: ${r.bandits} (грабят часть дохода)` : ''}${job}${task}`,
     keys, image || (news.includes('разбойники грабят') || news.includes('бросили знамя') ? 'hunger' : `castle${r.castle}`), effect);
 }
 
@@ -631,7 +725,7 @@ function buildScreen(r, msgId) {
   const list = ['castle', 'houses', 'walls', 'store', 'mill', 'fair'].map((t) => [t, plan(r, t)]).filter(([, p]) => p);
   return show(r._id, msgId,
     `🏰 <b>Совет мастеров</b>\nЧто повелите возвести? Рук хватает лишь на одну стройку.\n\n${list.map(([, p]) => `${p.title}: ${price(p.cost)}, ${p.min * 20} сек`).join('\n')}`,
-    [...list.map(([t, p]) => [btn(p.title, `b:${t}`)]), back], 'build');
+    [...(r.job ? [speedBtn(r)] : []), ...list.map(([t, p]) => [btn(p.title, `b:${t}`)]), back], 'build');
 }
 
 function villageScreen(r, msgId) {
@@ -705,17 +799,13 @@ async function adminScreen(chatId, msgId) {
     `🟢 Онлайн (за 5 мин): <b>${onlineList.length}</b>\n` +
     `📅 Активны за 24 часа: <b>${dayCount}</b>\n` +
     `🚫 В бане: <b>${bannedCount}</b>\n\n` +
-    `<b>Сейчас в игре:</b>\n${onlineNames}\n\n` +
-    `<b>Доступные команды:</b>\n` +
-    `• <code>/player ID</code> — карточка игрока и управление\n` +
-    `• <code>/give ID ресурс сумма</code> — выдать (gold, wood, stone, food, army, pop)\n` +
-    `• <code>/giveall ресурс сумма</code> — выдать всем игрокам\n` +
-    `• <code>/ban ID</code> / <code>/unban ID</code> — блокировка игрока\n` +
-    `• <code>/reset ID</code> — сбросить прогресс игрока\n` +
-    `• <code>/send Текст</code> — рассылка всем игрокам`;
+    `<b>Сейчас в игре:</b>\n${onlineNames}`;
 
   const keys = [
-    [btn('🔄 Обновить статистику', 'adm:menu'), btn('🏆 Топ-10 домов', 'adm:top')],
+    [btn('👥 Игроки', 'adm:list:0'), btn('🔎 Найти по ID', 'adm:find')],
+    [btn('🎁 Раздать всем', 'adm:pick:all'), btn('📢 Рассылка', 'adm:send')],
+    [btn('⭐ Платежи', 'adm:pays'), btn('🏆 Топ-10', 'adm:top')],
+    [btn('🔄 Обновить', 'adm:menu')],
     back
   ];
 
@@ -738,6 +828,7 @@ async function adminPlayerCard(chatId, msgId, targetId) {
   const regName = p.region !== undefined && REGIONS[p.region] ? REGIONS[p.region].name : 'Не выбран';
   const lastSeen = p.activeAt ? `${Math.max(0, Math.floor((Date.now() - p.activeAt) / 60000))} мин назад` : 'Неизвестно';
 
+  const w = await wallet(p._id);
   const text =
     `🔎 <b>Карточка игрока</b>\n\n` +
     `ID: <code>${p._id}</code>\n` +
@@ -746,17 +837,15 @@ async function adminPlayerCard(chatId, msgId, targetId) {
     `Замок: ${CASTLES[(p.castle || 1) - 1]} (ур. ${p.castle || 1})\n` +
     `Население: ${p.pop || 0} | Войско: ${p.army || 0}\n` +
     `Ресурсы: ${p.wood || 0}🪵 ${p.stone || 0}🪨 ${p.food || 0}🌾 ${p.gold || 0}💰\n` +
+    `Алмазы: ${w.gems}💎\n` +
     `Был в сети: ${lastSeen}\n` +
     `Статус: ${p.banned ? '🚫 ЗАБАНЕН' : '✅ Активен'}`;
 
   const keys = [
-    [btn('+1000💰', `adm:add:${p._id}:gold:1000`), btn('+1000🪵🪨🌾', `adm:pack:${p._id}:1000`)],
-    [btn('+50⚔️ Воинов', `adm:add:${p._id}:army:50`), btn('⬆️ +1 ур. Замка', `adm:castle:${p._id}`)],
-    [
-      p.banned ? btn('✅ Разбанить', `adm:unban:${p._id}`) : btn('🚫 Забанить', `adm:ban:${p._id}`),
-      btn('🗑️ Сбросить дом', `adm:reset:${p._id}`)
-    ],
-    [btn('🔙 В админку', 'adm:menu')]
+    [btn('🎁 Выдать или забрать', `adm:pick:${p._id}`)],
+    [btn('🏰 +1 замок', `adm:castle:${p._id}`), btn('⚡ Достроить', `adm:finish:${p._id}`), btn('🕊️ Защита 24ч', `adm:shield:${p._id}`)],
+    [p.banned ? btn('✅ Разбанить', `adm:unban:${p._id}`) : btn('🚫 Забанить', `adm:ban:${p._id}`), btn('🗑️ Сбросить дом', `adm:wipe:${p._id}`)],
+    [btn('👥 К списку', 'adm:list:0'), btn('🔙 В админку', 'adm:menu')]
   ];
 
   return show(chatId, msgId, text, keys);
@@ -785,7 +874,115 @@ async function broadcast(chatId, messageText) {
   return bot.sendMessage(chatId, `✅ <b>Рассылка завершена!</b>\nДоставлено: <b>${sent}</b>\nНе доставлено: <b>${failed}</b>`, { parse_mode: 'HTML' });
 }
 
+const GIVE = { gems: '💎 Алмазы', gold: '💰 Золото', wood: '🪵 Дерево', stone: '🪨 Камень', food: '🌾 Еда', army: '⚔️ Воины' };
+let adminInput = null, adminDraft = null;
+
+async function giveTo(target, field, n) {
+  if (field === 'gems') {
+    const w = await wallet(target);
+    await earn(target, Math.max(n, -w.gems));
+  } else {
+    const p = await Realm.findById(target);
+    if (!p) return false;
+    p[field] = Math.max(0, (p[field] || 0) + n);
+    await p.save();
+  }
+  if (n > 0) await tell(target, `🎁 <b>Дар короны!</b>\n+${n} ${GIVE[field]}`, [back], 'gift', 'party');
+  return true;
+}
+
+async function refund(p) {
+  if (!p || p.refunded) return 'Платёж не найден или уже возвращён';
+  await bot._request('refundStarPayment', { form: { user_id: p.user, telegram_payment_charge_id: p._id } });
+  p.refunded = true;
+  await p.save();
+  await earn(p.user, -p.gems);
+  return 'Звёзды возвращены, алмазы списаны';
+}
+
+async function adminButton(id, msgId, a, b, c, d) {
+  const toMenu = [btn('🔙 В админку', 'adm:menu')];
+  const target = Number(b);
+  if (a === 'menu') return adminScreen(id, msgId);
+  if (a === 'top') return adminTop(id, msgId);
+  if (a === 'card') return adminPlayerCard(id, msgId, target);
+  if (a === 'list') {
+    const page = target || 0;
+    const list = await Realm.find({ step: 'done' }).sort({ activeAt: -1 }).skip(page * 8).limit(9);
+    const nav = [...(page ? [btn('⬅️', `adm:list:${page - 1}`)] : []), ...(list.length > 8 ? [btn('➡️', `adm:list:${page + 1}`)] : [])];
+    return show(id, msgId, `👥 <b>Игроки</b>, страница ${page + 1}`,
+      [...list.slice(0, 8).map((p) => [btn(`${p.banned ? '🚫' : p.crest} ${p.house}`, `adm:card:${p._id}`)]), nav, toMenu]);
+  }
+  if (a === 'find' || a === 'send') {
+    adminInput = a;
+    return show(id, msgId, a === 'find' ? 'Пришлите ID игрока.' : 'Пришлите текст рассылки. Перед отправкой я покажу его вам.', [toMenu]);
+  }
+  if (a === 'sendyes') {
+    if (!adminDraft) return 'Черновика нет';
+    const text = adminDraft;
+    adminDraft = null;
+    broadcast(id, text).catch((e) => console.log('Ошибка рассылки:', e.message));
+    return 'Рассылка началась';
+  }
+  if (a === 'pick') {
+    const keys = Object.entries(GIVE).map(([k, n]) => btn(n, `adm:amt:${b}:${k}`));
+    return show(id, msgId, b === 'all' ? 'Что раздать всем?' : `Что выдать игроку <code>${b}</code>?`, [keys.slice(0, 3), keys.slice(3), toMenu]);
+  }
+  if (a === 'amt' && GIVE[c]) {
+    const sizes = c === 'gems' ? [5, 25, 100, 500] : c === 'army' ? [10, 50, 100, 500] : [100, 500, 1000, 5000];
+    return show(id, msgId, `${GIVE[c]}: сколько?`,
+      [sizes.map((n) => btn(`+${n}`, `adm:do:${b}:${c}:${n}`)), ...(b === 'all' ? [] : [sizes.map((n) => btn(`−${n}`, `adm:do:${b}:${c}:-${n}`))]), toMenu]);
+  }
+  if (a === 'do' && GIVE[c]) {
+    if (b === 'all') return show(id, msgId, `Выдать всем игрокам +${d} ${GIVE[c]}?`, [[btn('✅ Да, раздать', `adm:all:all:${c}:${d}`)], toMenu]);
+    if (!await giveTo(target, c, Number(d))) return 'Игрок не найден';
+    await adminPlayerCard(id, msgId, target);
+    return 'Готово';
+  }
+  if (a === 'all' && GIVE[c]) {
+    await adminScreen(id, msgId); // убирает кнопку подтверждения
+    const players = await Realm.find({ step: 'done' }, { _id: 1 });
+    for (const p of players) await giveTo(p._id, c, Number(d));
+    return `Роздано игрокам: ${players.length}`;
+  }
+  if (a === 'pays') {
+    const list = await Payment.find().sort({ at: -1 }).limit(8);
+    const all = await Payment.find({ refunded: { $ne: true } });
+    const lines = list.map((p) => `${p.refunded ? '↩️' : '⭐'} ${p.stars} от <code>${p.user}</code>`);
+    return show(id, msgId, `⭐ <b>Платежи</b>\nВсего получено: ${all.reduce((sum, p) => sum + p.stars, 0)} звёзд\n\n${lines.join('\n') || 'Пока пусто'}`,
+      [...list.filter((p) => !p.refunded).map((p) => [btn(`↩️ Вернуть ${p.stars}⭐ игроку ${p.user}`, `adm:rf:${p.at}`)]), toMenu]);
+  }
+  if (a === 'rf') return show(id, msgId, 'Точно вернуть звёзды за этот платёж?', [[btn('✅ Да, вернуть', `adm:rfyes:${b}`)], [btn('⭐ Назад', 'adm:pays')]]);
+  if (a === 'rfyes') return refund(await Payment.findOne({ at: target }));
+
+  const p = await Realm.findById(target);
+  if (!p) return 'Игрок не найден';
+  if (a === 'wipe') return show(id, msgId, `Удалить дом ${esc(p.house)}? Отменить это нельзя.`, [[btn('🗑️ Да, удалить', `adm:reset:${target}`)], [btn('Отмена', `adm:card:${target}`)]]);
+  if (a === 'reset') {
+    await Realm.findByIdAndDelete(target);
+    await Lot.deleteMany({ seller: target });
+    await adminScreen(id, msgId);
+    return 'Прогресс игрока удалён';
+  }
+  if (a === 'ban' && target === ADMIN_ID) return 'Нельзя забанить себя';
+  if (a === 'ban' || a === 'unban') p.banned = a === 'ban';
+  if (a === 'shield') p.shield = Date.now() + 24 * 3600000;
+  if (a === 'castle') {
+    if (p.castle >= 5) return 'Уже максимальный замок';
+    p.castle++;
+  }
+  if (a === 'finish') {
+    if (!p.job) return 'Стройки нет';
+    produce(p, Date.now());
+    finish(p);
+  }
+  await p.save();
+  await adminPlayerCard(id, msgId, target);
+  return 'Готово';
+}
+
 async function onButton(id, msgId, data) {
+  if (id === ADMIN_ID) adminInput = null;
   const r = await Realm.findById(id);
   if (!r) return 'Напишите /start';
 
@@ -803,65 +1000,9 @@ async function onButton(id, msgId, data) {
 
   const [cmd, a, b, c] = data.split(':');
 
-  // Кнопки админ-панели
   if (cmd === 'adm') {
     if (id !== ADMIN_ID) return 'Нет доступа';
-    if (a === 'menu') return adminScreen(id, msgId);
-    if (a === 'top') return adminTop(id, msgId);
-    if (a === 'card') return adminPlayerCard(id, msgId, Number(b));
-    if (a === 'add') {
-      const targetId = Number(b);
-      const field = c;
-      const amount = Number(data.split(':')[4]);
-      const p = await Realm.findById(targetId);
-      if (!p) return 'Игрок не найден';
-      p[field] = Math.max(0, (p[field] || 0) + amount);
-      await p.save();
-      await tell(targetId, `🎁 <b>Подарок от короны!</b>\nВам начислено: +${amount} (${field})`, [back]);
-      await adminPlayerCard(id, msgId, targetId);
-      return `Выдано +${amount} ${field}`;
-    }
-    if (a === 'pack') {
-      const targetId = Number(b);
-      const amount = Number(c);
-      const p = await Realm.findById(targetId);
-      if (!p) return 'Игрок не найден';
-      p.wood = (p.wood || 0) + amount;
-      p.stone = (p.stone || 0) + amount;
-      p.food = (p.food || 0) + amount;
-      await p.save();
-      await tell(targetId, `🎁 <b>Подарок от короны!</b>\nВам начислено: +${amount}🪵 +${amount}🪨 +${amount}🌾`, [back]);
-      await adminPlayerCard(id, msgId, targetId);
-      return `Выдано по +${amount} ресурсов`;
-    }
-    if (a === 'castle') {
-      const targetId = Number(b);
-      const p = await Realm.findById(targetId);
-      if (!p) return 'Игрок не найден';
-      if ((p.castle || 1) >= 5) return 'Уже максимальный замок';
-      p.castle = (p.castle || 1) + 1;
-      await p.save();
-      await tell(targetId, `🏰 <b>Указ короны!</b>\nВаш замок улучшен до ступени «${CASTLES[p.castle - 1]}»!`, [back]);
-      await adminPlayerCard(id, msgId, targetId);
-      return 'Уровень замка повышен';
-    }
-    if (a === 'ban' || a === 'unban') {
-      const targetId = Number(b);
-      if (targetId === ADMIN_ID) return 'Нельзя забанить себя';
-      const p = await Realm.findById(targetId);
-      if (!p) return 'Игрок не найден';
-      p.banned = (a === 'ban');
-      await p.save();
-      await adminPlayerCard(id, msgId, targetId);
-      return p.banned ? 'Игрок заблокирован' : 'Игрок разблокирован';
-    }
-    if (a === 'reset') {
-      const targetId = Number(b);
-      await Realm.findByIdAndDelete(targetId);
-      await Lot.deleteMany({ seller: targetId });
-      await adminScreen(id, msgId);
-      return 'Прогресс игрока удалён';
-    }
+    return adminButton(id, msgId, a, b, c, data.split(':')[4]);
   }
 
   if (r.step !== 'done') {
@@ -887,7 +1028,8 @@ async function onButton(id, msgId, data) {
   const news = await update(r);
   if (cmd === 'top') {
     const top = await Realm.find({ step: 'done', banned: { $ne: true } }).sort({ castle: -1, pop: -1 }).limit(10);
-    const lines = top.map((p, i) => `${i + 1}. ${p.crest} <b>${esc(p.house)}</b>: ${CASTLES[p.castle - 1]}, 👥 ${p.pop}`);
+    const titles = new Map((await Wallet.find({ _id: { $in: top.map((p) => p._id) } })).map((w) => [w._id, w.title]));
+    const lines = top.map((p, i) => `${i + 1}. ${p.crest} <b>${esc(p.house)}</b>${titles.get(p._id) ? ` ${titles.get(p._id)}` : ''}: ${CASTLES[p.castle - 1]}, 👥 ${p.pop}`);
     return show(id, msgId, `🏆 <b>Великие дома</b>\nЧьи знамёна выше всех?\n\n${lines.join('\n')}`, [back], 'rating');
   }
   if (cmd === 'tax') {
@@ -905,8 +1047,10 @@ async function onButton(id, msgId, data) {
     r.daily = day;
     const n = 100 * r.streak;
     change(r, { gold: n, food: n });
+    const gems = r.streak === 7 ? 5 : 1;
+    await earn(id, gems);
     await r.save();
-    return home(r, msgId, `🎁 Подданные принесли дань, день ${r.streak}: +${n}💰 +${n}🌾\n\n`, 'daily', 'party');
+    return home(r, msgId, `🎁 Подданные принесли дань, день ${r.streak}: +${n}💰 +${n}🌾 +${gems}💎\n\n`, 'daily', 'party');
   }
   if (['support', 'land', 'world', 'market', 'sell', 'buy', 'near', 'lord', 'gift', 'write', 'war', 'scout', 'work', 'ally'].includes(cmd)) {
     return extra(r, msgId, cmd, a, b, c);
@@ -942,15 +1086,19 @@ async function onButton(id, msgId, data) {
       r.army -= lost;
       r.raidAt = Date.now() + 60000;
       image = win ? 'win' : 'lose';
+      if (r.gemDay !== today()) { r.gemDay = today(); r.gemCount = 0; }
+      const gem = win && r.gemCount < 3;
+      if (gem) { r.gemCount++; await earn(id, 1); }
       effect = win ? 'fire' : 'down';
       if (win) change(r, { gold: 250, wood: 150, stone: 150 });
-      note = win ? `Дороги снова безопасны! +250💰 +150🪵 +150🪨. Потери: ${lost}` : `Разбойники взяли верх. Не вернулись домой: ${lost}`;
+      note = win ? `Дороги снова безопасны! +250💰 +150🪵 +150🪨. Потери: ${lost}${gem ? ' +1💎' : ''}` : `Разбойники взяли верх. Не вернулись домой: ${lost}`;
     }
     await r.save();
     await show(id, msgId, `${note ? `${note}\n\n` : ''}⚔️ <b>Ваша дружина</b>: ${r.army || 0} мечей\n\nОни присягнули защищать ваших людей, но верность держится на хлебе.\nНабрать 10 воинов: 150💰 100🌾. Чем больше войско, тем вернее победа над разбойниками.`,
       [[btn('➕ Набрать 10', 'hire'), btn('🗡️ На разбойников', 'raid')], back], image, effect);
     return;
   }
+  if (cmd === 'shop') return shop(r, msgId, a, b);
   if (cmd === 'build') return buildScreen(r, msgId);
   if (cmd === 'villages') return villageScreen(r, msgId);
 
@@ -995,6 +1143,14 @@ async function onMessage(m) {
     }
   }
 
+  if (id === ADMIN_ID && adminInput && !text.startsWith('/')) {
+    const mode = adminInput;
+    adminInput = null;
+    if (mode === 'find') return adminPlayerCard(id, null, Number(text) || 0);
+    adminDraft = text;
+    return bot.sendMessage(id, `📢 <b>Весть от короны</b>\n\n${esc(text)}`, { parse_mode: 'HTML', reply_markup: { inline_keyboard: [[btn('✅ Отправить всем', 'adm:sendyes')], [btn('Отмена', 'adm:menu')]] } });
+  }
+
   // Текстовые команды админа
   if (id === ADMIN_ID) {
     if (text === '/admin' || text === '/stats') {
@@ -1004,6 +1160,21 @@ async function onMessage(m) {
       const targetId = Number(text.split(/\s+/)[1]);
       if (!targetId) return bot.sendMessage(id, 'Укажите ID игрока: <code>/player 123456789</code>', { parse_mode: 'HTML' });
       return adminPlayerCard(id, null, targetId);
+    }
+    if (text.startsWith('/gems')) {
+      const [, target, n] = text.split(/\s+/).map(Number);
+      if (!target || !n) return bot.sendMessage(id, 'Формат: /gems ID количество');
+      await earn(target, n);
+      return bot.sendMessage(id, '✅ Алмазы начислены.');
+    }
+    if (text.startsWith('/refund')) {
+      const p = await Payment.findById(text.split(/\s+/)[1]);
+      if (!p || p.refunded) return bot.sendMessage(id, 'Платёж не найден или уже возвращён.');
+      await bot._request('refundStarPayment', { form: { user_id: p.user, telegram_payment_charge_id: p._id } });
+      p.refunded = true;
+      await p.save();
+      await earn(p.user, -p.gems);
+      return bot.sendMessage(id, '✅ Звёзды возвращены, алмазы списаны.');
     }
     if (text.startsWith('/giveall')) {
       const [, field, rawAmount] = text.split(/\s+/);
@@ -1053,6 +1224,15 @@ async function onMessage(m) {
   }
 
   let r = await Realm.findById(id);
+  if (text === '/terms') {
+    return bot.sendMessage(id, 'Алмазы это игровая валюта. Она действует только в этой игре, не обменивается на деньги и не пропадает при гибели дома. По вопросам оплаты и возврата: /paysupport');
+  }
+  if (text === '/paysupport') {
+    if (!r) return bot.sendMessage(id, 'Напишите /start, затем снова /paysupport.');
+    r.supportMode = true;
+    await r.save();
+    return bot.sendMessage(id, 'Опишите проблему с оплатой одним сообщением. Администратор ответит здесь.');
+  }
   if (r?.banned && id !== ADMIN_ID) {
     return bot.sendMessage(id, '🚫 Ваш аккаунт заблокирован администратором.');
   }
@@ -1194,7 +1374,16 @@ function inQueue(id, task) {
   return run;
 }
 
+bot.on('pre_checkout_query', (q) => {
+  const p = PACKS[q.invoice_payload];
+  const ok = !!p && q.currency === 'XTR' && q.total_amount === p.stars;
+  bot.answerPreCheckoutQuery(q.id, ok, ok ? {} : { error_message: 'Товар изменился, откройте лавку заново.' }).catch((e) => console.log('Ошибка оплаты:', e.message));
+});
+
 bot.on('message', (m) => {
+  if (m.successful_payment) {
+    return void inQueue(m.chat.id, () => onPaid(m)).catch((e) => console.log('Ошибка зачисления:', m.successful_payment.telegram_payment_charge_id, e.message));
+  }
   if (!m.text || m.chat.type !== 'private') return;
   inQueue(m.chat.id, () => onMessage(m)).catch((e) => console.log('Ошибка текста:', e.message));
 });
